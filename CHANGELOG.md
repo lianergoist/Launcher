@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The home screen can have its own number of rows and columns in landscape; until they are set it uses those of portrait. Items that do not fit in landscape are kept and show again in portrait
 - An "Allow rotation" setting, off by default, lets the home screen follow the system's auto-rotate
 - The home screen can be exported to a file and imported again, on this device or another one, under Backups in the settings: the grid, folders, widgets, pinned shortcuts and hidden icons. Apps that are not installed are left out, and restored widgets are bound again ([#94])
+- Icon packs made for ADW or Nova Launcher can be chosen under Icon pack in the settings. Apps the pack has no icon for get its background, mask and frame, if it has them, and work apps keep their badge. Updating or uninstalling the pack is picked up at once ([#22])
 
 ### Changed
 - Renamed to Rpix Launcher, a fork of Fossify Launcher, with the new app ID `dk.rpix.launcher`
@@ -152,6 +153,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [#5]: https://github.com/FossifyOrg/Launcher/issues/5
 [#6]: https://github.com/FossifyOrg/Launcher/issues/6
+[#22]: https://github.com/FossifyOrg/Launcher/issues/22
 [#44]: https://github.com/FossifyOrg/Launcher/issues/44
 [#51]: https://github.com/FossifyOrg/Launcher/issues/51
 [#55]: https://github.com/FossifyOrg/Launcher/issues/55
