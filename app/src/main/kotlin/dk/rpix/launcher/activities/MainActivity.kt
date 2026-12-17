@@ -13,12 +13,14 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT
 import android.content.pm.ActivityInfo
+import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -105,6 +107,7 @@ import dk.rpix.launcher.helpers.PageCell
 import dk.rpix.launcher.models.AppLauncher
 import dk.rpix.launcher.models.HiddenIcon
 import dk.rpix.launcher.models.HomeScreenGridItem
+import dk.rpix.launcher.models.PrivateSpace
 import dk.rpix.launcher.receivers.LockDeviceAdminReceiver
 import dk.rpix.launcher.views.DrawerController
 import kotlin.math.abs
@@ -121,6 +124,8 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     private var mIgnoreXMoveEvents = false
     private var mIgnoreYMoveEvents = false
     private var mLongPressedIcon: HomeScreenGridItem? = null
+    // false for an app of the private space: it stays in the drawer, so nothing of it shows while locked
+    private var mLongPressedCanDrag = true
     private var mOpenPopupMenu: PopupMenu? = null
     private var mLastTouchCoords = Pair(-1f, -1f)
     private var mActionOnCanBindWidget: ((granted: Boolean) -> Unit)? = null
@@ -301,6 +306,8 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
             }
 
             binding.allAppsFragment.root.gotLaunchers(IconCache.launchers)
+            // it may have been locked meanwhile, e.g. with the screen
+            binding.allAppsFragment.root.gotPrivateSpace(loadPrivateSpace())
 
             // Installs, updates and uninstalls arrive through AppChangeMonitor; the full rebuild
             // runs only at process start or when an event was missed
@@ -449,14 +456,14 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                     hasFingerMoved(event)
                 }
 
-                if (mLongPressedIcon != null && (mOpenPopupMenu != null) && hasFingerMoved) {
+                if (mLongPressedIcon != null && mLongPressedCanDrag && (mOpenPopupMenu != null) && hasFingerMoved) {
                     mOpenPopupMenu?.dismiss()
                     mOpenPopupMenu = null
                     binding.homeScreenGrid.root.itemDraggingStarted(mLongPressedIcon!!)
                     hideFragment(binding.allAppsFragment)
                 }
 
-                if (mLongPressedIcon != null && hasFingerMoved) {
+                if (mLongPressedIcon != null && mLongPressedCanDrag && hasFingerMoved) {
                     binding.homeScreenGrid.root.draggedItemMoved(event.x.toInt(), event.y.toInt())
                 }
 
@@ -878,6 +885,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     ) {
         binding.homeScreenGrid.root.hideResizeLines()
         mLongPressedIcon = gridItem
+        mLongPressedCanDrag = !(isOnAllAppsFragment && Profiles.isPrivateSpace(this, gridItem.userSerial))
         val anchorY = if (isOnAllAppsFragment || gridItem.type == ITEM_TYPE_WIDGET) {
             val iconSize = realScreenSize.x / config.drawerColumnCount
             y - iconSize / 2f
@@ -1185,33 +1193,85 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                     continue
                 }
 
-                val activityName = info.componentName.className
-                if ("$packageName/$activityName${userSuffix(userSerial)}" in hiddenIcons) {
+                if ("$packageName/${info.componentName.className}${userSuffix(userSerial)}" in hiddenIcons) {
                     continue
                 }
 
-                // the icon itself is loaded later by AppIconCache, at the size it is drawn; a small
-                // copy is enough for the placeholder color shown until then
-                val drawable = info.getIcon(0) ?: continue
-                val placeholderColor = calculateAverageColor(
-                    drawable.toBitmap(PLACEHOLDER_SAMPLE_SIZE, PLACEHOLDER_SAMPLE_SIZE, Bitmap.Config.ARGB_8888)
-                )
-                allApps.add(
-                    AppLauncher(
-                        id = null,
-                        title = info.label.toString(),
-                        packageName = packageName,
-                        activityName = activityName,
-                        order = 0,
-                        thumbnailColor = placeholderColor,
-                        userSerial = userSerial
-                    )
-                )
+                allApps.add(appLauncherOf(info, userSerial) ?: continue)
             }
         }
 
         launchersDB.insertAll(allApps)
         return allApps
+    }
+
+    private fun appLauncherOf(info: LauncherActivityInfo, userSerial: Long): AppLauncher? {
+        // the icon itself is loaded later by AppIconCache, at the size it is drawn; a small
+        // copy is enough for the placeholder color shown until then
+        val drawable = info.getIcon(0) ?: return null
+        val placeholderColor = calculateAverageColor(
+            drawable.toBitmap(PLACEHOLDER_SAMPLE_SIZE, PLACEHOLDER_SAMPLE_SIZE, Bitmap.Config.ARGB_8888)
+        )
+        return AppLauncher(
+            id = null,
+            title = info.label.toString(),
+            packageName = info.componentName.packageName,
+            activityName = info.componentName.className,
+            order = 0,
+            thumbnailColor = placeholderColor,
+            userSerial = userSerial
+        )
+    }
+
+    /**
+     * The private space as the drawer shows it, read again each time: its apps are never
+     * stored, and while it is locked there are none.
+     */
+    private fun loadPrivateSpace(): PrivateSpace? {
+        val user = Profiles.privateSpace(this) ?: return null
+        if (!Profiles.isAvailable(this, user)) {
+            return PrivateSpace(locked = true, apps = emptyList())
+        }
+
+        val userSerial = Profiles.serialOf(this, user)
+        val activities = try {
+            getSystemService(LauncherApps::class.java).getActivityList(null, user)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val apps = activities
+            .filter { it.componentName.packageName != applicationContext.packageName }
+            .mapNotNull { appLauncherOf(it, userSerial) }
+        return PrivateSpace(locked = false, apps = apps)
+    }
+
+    /** Locks the private space, or asks to unlock it; the drawer follows by [onPrivateSpaceChanged]. */
+    fun setPrivateSpaceLocked(locked: Boolean) {
+        val user = Profiles.privateSpace(this) ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+        ensureBackgroundThread {
+            try {
+                Profiles.setPrivateSpaceLocked(this, user, locked)
+            } catch (e: Exception) {
+                showErrorToast(e)
+            }
+        }
+    }
+
+    fun openPrivateSpaceSettings() {
+        if (!Profiles.canOpenPrivateSpaceSettings) return
+        try {
+            val settings = getSystemService(LauncherApps::class.java).privateSpaceSettingsIntent ?: return
+            startIntentSender(settings, null, 0, 0, 0)
+        } catch (e: Exception) {
+            showErrorToast(e)
+        }
+    }
+
+    override fun onPrivateSpaceChanged() {
+        ensureBackgroundThread {
+            binding.allAppsFragment.root.gotPrivateSpace(loadPrivateSpace())
+        }
     }
 
     private fun getDefaultAppPackages(appLaunchers: ArrayList<AppLauncher>) {
@@ -1374,8 +1434,9 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         callback: (canBind: Boolean) -> Unit,
     ) {
         mActionOnCanBindWidget = null
+        // the provider's profile, e.g. a work profile
         val canCreateWidget =
-            appWidgetManager.bindAppWidgetIdIfAllowed(appWidgetId, appWidgetInfo.provider)
+            appWidgetManager.bindAppWidgetIdIfAllowed(appWidgetId, appWidgetInfo.profile, appWidgetInfo.provider, null)
         if (canCreateWidget) {
             callback(true)
         } else {
@@ -1383,6 +1444,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
             Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, appWidgetInfo.provider)
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, appWidgetInfo.profile)
                 startActivityForResult(this, REQUEST_ALLOW_BINDING_WIDGET)
             }
         }

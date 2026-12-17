@@ -109,4 +109,10 @@ object AppIconCache {
         val prefix = "${app.userSerial}:${app.packageName}/"
         cache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { cache.remove(it) }
     }
+
+    /** Forgets every icon of a profile, e.g. when an app of the private space changed. */
+    fun evictUser(userSerial: Long) {
+        val cache = cache ?: return
+        cache.snapshot().keys.filter { it.startsWith("$userSerial:") }.forEach { cache.remove(it) }
+    }
 }

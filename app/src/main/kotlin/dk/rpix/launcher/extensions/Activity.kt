@@ -136,8 +136,10 @@ fun Activity.handleGridItemPopupMenu(
         }
         menu.findItem(R.id.rename).isVisible =
             (gridItem.type == ITEM_TYPE_ICON || gridItem.type == ITEM_TYPE_FOLDER) && !isOnAllAppsFragment
+        // an app of the private space is only hidden by locking it
         menu.findItem(R.id.hide_icon).isVisible =
             gridItem.type == ITEM_TYPE_ICON && isOnAllAppsFragment
+                && !Profiles.isPrivateSpace(this@handleGridItemPopupMenu, gridItem.userSerial)
         menu.findItem(R.id.resize).isVisible = gridItem.type == ITEM_TYPE_WIDGET
         menu.findItem(R.id.app_info).isVisible = gridItem.type == ITEM_TYPE_ICON
         menu.findItem(R.id.uninstall).isVisible = gridItem.type == ITEM_TYPE_ICON
