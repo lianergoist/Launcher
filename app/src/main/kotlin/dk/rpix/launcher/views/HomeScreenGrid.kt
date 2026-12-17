@@ -58,6 +58,7 @@ import dk.rpix.launcher.databinding.HomeScreenGridBinding
 import dk.rpix.launcher.extensions.config
 import dk.rpix.launcher.extensions.getDrawableForPackageName
 import dk.rpix.launcher.extensions.getHomeIconDrawable
+import dk.rpix.launcher.helpers.HomeSnapshot
 import dk.rpix.launcher.helpers.homeRepository
 import dk.rpix.launcher.helpers.ITEM_TYPE_FOLDER
 import dk.rpix.launcher.helpers.GridLayout
@@ -66,6 +67,7 @@ import dk.rpix.launcher.helpers.ITEM_TYPE_SHORTCUT
 import dk.rpix.launcher.helpers.ITEM_TYPE_WIDGET
 import dk.rpix.launcher.helpers.WIDGET_HOST_ID
 import dk.rpix.launcher.models.HomeScreenGridItem
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -116,8 +118,17 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     private val folderPreviewCache = HashMap<Long, Pair<String, Drawable?>>()
     private val labelLayoutCache = LruCache<String, StaticLayout>(LABEL_LAYOUT_CACHE_SIZE)
     private var draggedItem: HomeScreenGridItem? = null
+        set(value) {
+            field = value
+            // a snapshot that came during the drag is shown once the drop is done
+            if (value == null) post { showWaitingItems() }
+        }
     private var resizedWidget: HomeScreenGridItem? = null
     private var isFirstDraw = true
+
+    private val snapshotLoader = Executors.newSingleThreadExecutor { Thread(it, "home-snapshot-loader") }
+    private var stopObservingHome: (() -> Unit)? = null
+    private var waitingItems: List<HomeScreenGridItem>? = null
     private var iconSize = 0
 
     private val pager = AnimatedGridPager(
@@ -225,8 +236,6 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
             insets
         }
-
-        fetchGridItems()
     }
 
     override fun dispatchHoverEvent(event: MotionEvent): Boolean {
@@ -239,35 +248,84 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         binding = HomeScreenGridBinding.bind(this)
     }
 
+    // The grid draws copies of the snapshots HomeRepository publishes, never the snapshot's own
+    // items. A new snapshot waits while an item is dragged or a widget resized, because those
+    // gestures work on the current copies, and while more writes are queued, because a newer
+    // snapshot is then on its way.
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        stopObservingHome = context.homeRepository.observe(::onHomeSnapshot)
+    }
+
+    override fun onDetachedFromWindow() {
+        stopObservingHome?.invoke()
+        stopObservingHome = null
+        super.onDetachedFromWindow()
+    }
+
+    /** Loads the stored items again, e.g. after the icons of an app changed. */
     fun fetchGridItems() {
-        // the items and their icons are loaded on the database thread, after every write asked
-        // for before, and the new list replaces the old one on the UI thread, never while it draws
-        context.homeRepository.read({
+        context.homeRepository.reload()
+    }
+
+    private fun onHomeSnapshot(snapshot: HomeSnapshot) {
+        // the icons are loaded off the UI thread
+        snapshotLoader.execute {
             val providers = appWidgetManager.installedProviders
-            val items = getAllItems()
-            items.forEach { item ->
-                if (item.type == ITEM_TYPE_ICON) {
-                    item.drawable = context.getHomeIconDrawable(item.packageName, item.activityName)
-                } else if (item.type == ITEM_TYPE_SHORTCUT) {
-                    if (item.icon != null) {
-                        item.drawable = item.icon?.toDrawable(context.resources)
-                    } else {
-                        deleteById(item.id!!)
+            // a pinned shortcut whose icon was lost cannot be shown or launched again
+            val brokenShortcuts = snapshot.items
+                .filter { it.type == ITEM_TYPE_SHORTCUT && it.icon == null }
+                .mapNotNull { it.id }
+            brokenShortcuts.forEach { id -> context.homeRepository.write { deleteById(id) } }
+
+            val items = snapshot.items
+                .filter { it.id !in brokenShortcuts }
+                .map { stored ->
+                    stored.copy().apply {
+                        if (type == ITEM_TYPE_ICON) {
+                            drawable = context.getHomeIconDrawable(packageName, activityName)
+                        } else if (type == ITEM_TYPE_SHORTCUT) {
+                            drawable = icon?.toDrawable(context.resources)
+                        }
+                        providerInfo = providers.firstOrNull { it.provider.className == className }
                     }
                 }
 
-                item.providerInfo =
-                    providers.firstOrNull { it.provider.className == item.className }
+            post {
+                waitingItems = items
+                showWaitingItems()
             }
-            items
-        }) { items ->
-            gridItems = ArrayList(items)
-            // a folder's icon is built from its apps, so only once they are all in the list
-            gridItems.filter { it.type == ITEM_TYPE_FOLDER }.forEach { folder ->
-                folder.drawable = folder.toFolder().generateDrawable()
-            }
-            redrawGrid()
         }
+    }
+
+    /**
+     * The grid's own copy of [item] in the list shown now. The activity and the widget views may
+     * hold a copy from an earlier snapshot; a gesture must change the one the grid draws.
+     */
+    private fun currentCopyOf(item: HomeScreenGridItem): HomeScreenGridItem {
+        val id = item.id ?: return item
+        return gridItems.firstOrNull { it.id == id } ?: item
+    }
+
+    private fun showWaitingItems() {
+        val items = waitingItems ?: return
+        if (draggedItem != null || resizedWidget != null || context.homeRepository.isBusy) {
+            return
+        }
+
+        waitingItems = null
+        gridItems = ArrayList(items)
+        // a widget removed elsewhere, e.g. with its app, takes its view along
+        val widgetIds = items.filter { it.type == ITEM_TYPE_WIDGET }.map { it.widgetId }.toSet()
+        widgetViews.filter { it.tag !in widgetIds }.forEach { removeView(it) }
+        widgetViews.removeIf { it.tag !in widgetIds }
+        // a folder's icon is built from its apps, so only once they are all in the list
+        gridItems.filter { it.type == ITEM_TYPE_FOLDER }.forEach { folder ->
+            folder.drawable = folder.toFolder().generateDrawable()
+        }
+        accessibilityHelper.invalidateRoot()
+        redrawGrid()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -379,7 +437,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         }
     }
 
-    fun itemDraggingStarted(draggedGridItem: HomeScreenGridItem) {
+    fun itemDraggingStarted(item: HomeScreenGridItem) {
+        val draggedGridItem = currentCopyOf(item)
         draggedItem = draggedGridItem
 
         if (draggedGridItem.type == ITEM_TYPE_WIDGET) {
@@ -504,7 +563,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
     @SuppressLint("ClickableViewAccessibility")
     fun widgetLongPressed(item: HomeScreenGridItem) {
-        resizedWidget = item
+        resizedWidget = currentCopyOf(item)
         redrawGrid()
 
         val widgetView = widgetViews.firstOrNull { it.tag == resizedWidget!!.widgetId }
@@ -591,6 +650,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             setOnTouchListener(null)
         }
         resizedWidget = null
+        showWaitingItems()
     }
 
     private fun moveItem() {
@@ -1128,7 +1188,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         widgetView.longPressListener = { x, y ->
             val activity = context as? MainActivity
             if (activity?.isAllAppsFragmentExpanded() == false) {
-                activity.showHomeIconMenu(x, widgetView.y, item, false)
+                activity.showHomeIconMenu(x, widgetView.y, currentCopyOf(item), false)
                 performHapticFeedback()
             }
         }

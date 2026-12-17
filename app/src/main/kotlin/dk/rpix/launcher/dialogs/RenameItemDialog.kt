@@ -36,7 +36,7 @@ class RenameItemDialog(val activity: Activity, val item: HomeScreenGridItem, val
                         val newTitle = binding.renameItemEdittext.value
                         if (newTitle.isNotEmpty()) {
                             val itemId = item.id!!
-                            activity.homeRepository.read({ updateItemTitle(newTitle, itemId) }) { result ->
+                            activity.homeRepository.call({ updateItemTitle(newTitle, itemId) }) { result ->
                                 if (result == 1) {
                                     callback()
                                     alertDialog.dismiss()
