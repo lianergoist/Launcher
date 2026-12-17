@@ -69,6 +69,7 @@ import dk.rpix.launcher.helpers.FolderChild
 import dk.rpix.launcher.helpers.FolderRules
 import dk.rpix.launcher.helpers.FolderTidy
 import dk.rpix.launcher.helpers.Footprint
+import dk.rpix.launcher.helpers.OWN_USER
 import dk.rpix.launcher.helpers.GridLayout
 import dk.rpix.launcher.helpers.ITEM_TYPE_ICON
 import dk.rpix.launcher.helpers.ITEM_TYPE_SHORTCUT
@@ -362,7 +363,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 .map { stored ->
                     stored.copy().apply {
                         if (type == ITEM_TYPE_ICON) {
-                            drawable = context.getHomeIconDrawable(packageName, activityName)
+                            drawable = context.getHomeIconDrawable(packageName, activityName, userSerial)
                         } else if (type == ITEM_TYPE_SHORTCUT) {
                             drawable = icon?.toDrawable(context.resources)
                         }
@@ -525,7 +526,9 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 draggedItem!!.drawable = folderPreview(draggedGridItem)
             } else {
                 draggedItem!!.drawable = if (draggedGridItem.type == ITEM_TYPE_ICON) {
-                    context.getHomeIconDrawable(draggedGridItem.packageName, draggedGridItem.activityName)
+                    context.getHomeIconDrawable(
+                        draggedGridItem.packageName, draggedGridItem.activityName, draggedGridItem.userSerial
+                    )
                 } else {
                     context.getDrawableForPackageName(draggedGridItem.packageName)
                 }
@@ -787,6 +790,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             packageName = "",
             activityName = "",
             drawable = null,
+            userSerial = OWN_USER,
         )
         context.homeRepository.insert(parentItem) { folder ->
             val newId = folder.id!!
@@ -872,7 +876,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 parentId = newParentId,
                 drawable = draggedItem!!.drawable,
                 providerInfo = draggedItem!!.providerInfo,
-                activityInfo = draggedItem!!.activityInfo
+                activityInfo = draggedItem!!.activityInfo,
+                userSerial = draggedItem!!.userSerial
             )
 
             fun putInFolderOrder(newItem: HomeScreenGridItem) {

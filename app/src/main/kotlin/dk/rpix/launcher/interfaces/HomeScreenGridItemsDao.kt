@@ -50,11 +50,11 @@ interface HomeScreenGridItemsDao {
 
     // A folder keeps the package name of the app it was made from, so folders are left out here:
     // uninstalling that app deleted the folder with all the apps in it
-    @Query("DELETE FROM home_screen_grid_items WHERE package_name = :packageName AND type != $ITEM_TYPE_FOLDER")
-    fun deleteItemByPackageName(packageName: String)
+    @Query("DELETE FROM home_screen_grid_items WHERE package_name = :packageName AND user_serial = :userSerial AND type != $ITEM_TYPE_FOLDER")
+    fun deleteItemByPackageName(packageName: String, userSerial: Long)
 
-    @Query("SELECT DISTINCT parent_id FROM home_screen_grid_items WHERE package_name = :packageName AND parent_id IS NOT NULL AND type != $ITEM_TYPE_FOLDER")
-    fun getFolderIdsOfPackage(packageName: String): List<Long>
+    @Query("SELECT DISTINCT parent_id FROM home_screen_grid_items WHERE package_name = :packageName AND user_serial = :userSerial AND parent_id IS NOT NULL AND type != $ITEM_TYPE_FOLDER")
+    fun getFolderIdsOfPackage(packageName: String, userSerial: Long): List<Long>
 
     @Query("UPDATE home_screen_grid_items SET `left` = :place, `right` = :place WHERE id = :id")
     fun updateFolderPlace(id: Long, place: Int)
@@ -62,11 +62,11 @@ interface HomeScreenGridItemsDao {
     @Query("UPDATE home_screen_grid_items SET `page` = `page` + :shiftBy WHERE `page` > :shiftFrom")
     fun shiftPage(shiftFrom: Int, shiftBy: Int)
 
-    /** Deletes the app [packageName] from the home screen, and tidies the folders it was in. */
+    /** Deletes the app [packageName] of the user [userSerial] from the home screen, and tidies the folders it was in. */
     @Transaction
-    fun deleteByPackageName(packageName: String) {
-        val folderIds = getFolderIdsOfPackage(packageName)
-        deleteItemByPackageName(packageName)
+    fun deleteByPackageName(packageName: String, userSerial: Long) {
+        val folderIds = getFolderIdsOfPackage(packageName, userSerial)
+        deleteItemByPackageName(packageName, userSerial)
         folderIds.forEach { tidyFolder(it) }
     }
 

@@ -1,7 +1,6 @@
 package dk.rpix.launcher.activities
 
-import android.content.Intent
-import android.content.pm.PackageManager
+import android.content.pm.LauncherApps
 import android.os.Bundle
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.normalizeString
@@ -15,6 +14,8 @@ import dk.rpix.launcher.databinding.ActivityHiddenIconsBinding
 import dk.rpix.launcher.extensions.config
 import dk.rpix.launcher.extensions.getDrawableForPackageName
 import dk.rpix.launcher.extensions.hiddenIconsDB
+import dk.rpix.launcher.helpers.Profiles
+import dk.rpix.launcher.helpers.userSuffix
 import dk.rpix.launcher.models.HiddenIcon
 
 class HiddenIconsActivity : SimpleActivity(), RefreshRecyclerViewListener {
@@ -52,25 +53,41 @@ class HiddenIconsActivity : SimpleActivity(), RefreshRecyclerViewListener {
                 binding.manageHiddenIconsPlaceholder.beVisibleIf(hiddenIconsEmpty)
             }
 
+            // the icons that cannot be read now, because their work profile is paused or locked
+            val unreadableUsers = HashSet<Long>()
             if (hiddenIcons.isNotEmpty()) {
-                val intent = Intent(Intent.ACTION_MAIN, null)
-                intent.addCategory(Intent.CATEGORY_LAUNCHER)
-
-                val list = packageManager.queryIntentActivities(intent, PackageManager.PERMISSION_GRANTED)
-                for (info in list) {
-                    val componentInfo = info.activityInfo.applicationInfo
-                    val packageName = componentInfo.packageName
-                    val activityName = info.activityInfo.name
-                    hiddenIcons.firstOrNull { it.getIconIdentifier() == "$packageName/$activityName" }?.apply {
-                        drawable = info.loadIcon(packageManager) ?: getDrawableForPackageName(packageName)
+                val launcherApps = getSystemService(LauncherApps::class.java)
+                for (user in Profiles.all(this)) {
+                    val userSerial = Profiles.serialOf(this, user)
+                    if (!Profiles.isAvailable(this, user)) {
+                        unreadableUsers += userSerial
+                        continue
+                    }
+                    val list = try {
+                        launcherApps.getActivityList(null, user)
+                    } catch (_: Exception) {
+                        unreadableUsers += userSerial
+                        emptyList()
+                    }
+                    for (info in list) {
+                        val component = info.componentName
+                        val identifier = "${component.packageName}/${component.className}${userSuffix(userSerial)}"
+                        hiddenIcons.firstOrNull { it.getIconIdentifier() == identifier }?.apply {
+                            drawable = info.getBadgedIcon(0) ?: getDrawableForPackageName(packageName, userSerial)
+                        }
                     }
                 }
 
                 hiddenIcons.firstOrNull { it.packageName == applicationContext.packageName }?.apply {
                     drawable = getDrawableForPackageName(packageName)
                 }
+
+                hiddenIcons.filter { it.drawable == null && it.userSerial in unreadableUsers }.forEach {
+                    it.drawable = packageManager.defaultActivityIcon
+                }
             }
 
+            // an app that is gone for good is not hidden any more
             val iconsToRemove = hiddenIcons.filter { it.drawable == null }
             if (iconsToRemove.isNotEmpty()) {
                 hiddenIconsDB.removeHiddenIcons(iconsToRemove)
