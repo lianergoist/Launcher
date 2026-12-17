@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed apps being added to a folder on another home screen page ([#103])
 - Fixed home screen layout not updating after rotation on tablets
 - Fixed oversized home screen icons on large screens
+- microG can be launched from the app drawer again ([#114])
 
 ## [1.10.0] - 2026-02-14
 ### Added
@@ -137,6 +138,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#100]: https://github.com/FossifyOrg/Launcher/issues/100
 [#103]: https://github.com/FossifyOrg/Launcher/issues/103
 [#106]: https://github.com/FossifyOrg/Launcher/issues/106
+[#114]: https://github.com/FossifyOrg/Launcher/issues/114
 [#115]: https://github.com/FossifyOrg/Launcher/issues/115
 [#146]: https://github.com/FossifyOrg/Launcher/issues/146
 [#170]: https://github.com/FossifyOrg/Launcher/issues/170
