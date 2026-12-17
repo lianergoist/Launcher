@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed oversized home screen icons on large screens
 - microG can be launched from the app drawer again ([#114])
 - Fixed home screen icons disappearing with few columns and many rows, e.g. 2 × 10 in landscape on tablets and foldables
+- Removing the last app from a folder no longer leaves an empty folder without an icon, and a folder with one app left turns back into that app
+- Uninstalling the app a folder was made from no longer deletes the folder and the apps in it
+- A folder's menu no longer shows the shortcuts of the app it was made from
 
 ## [1.10.0] - 2026-02-14
 ### Added

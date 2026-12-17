@@ -1,6 +1,10 @@
 package org.fossify.home.interfaces
 
 import androidx.room.*
+import org.fossify.home.helpers.FolderChild
+import org.fossify.home.helpers.FolderRules
+import org.fossify.home.helpers.FolderTidy
+import org.fossify.home.helpers.ITEM_TYPE_FOLDER
 import org.fossify.home.models.HomeScreenGridItem
 
 @Dao
@@ -10,6 +14,9 @@ interface HomeScreenGridItemsDao {
 
     @Query("SELECT * FROM home_screen_grid_items WHERE parent_id = :folderId")
     fun getFolderItems(folderId: Long): List<HomeScreenGridItem>
+
+    @Query("SELECT * FROM home_screen_grid_items WHERE id = :id")
+    fun getItem(id: Long): HomeScreenGridItem?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun insert(item: HomeScreenGridItem): Long
@@ -41,21 +48,60 @@ interface HomeScreenGridItemsDao {
         deleteItemsWithParentId(id)
     }
 
-    @Query("DELETE FROM home_screen_grid_items WHERE package_name = :packageName")
+    // A folder keeps the package name of the app it was made from, so folders are left out here:
+    // uninstalling that app deleted the folder with all the apps in it
+    @Query("DELETE FROM home_screen_grid_items WHERE package_name = :packageName AND type != $ITEM_TYPE_FOLDER")
     fun deleteItemByPackageName(packageName: String)
 
-    @Query("DELETE FROM home_screen_grid_items WHERE parent_id IN (SELECT id FROM home_screen_grid_items WHERE package_name = :packageName)")
-    fun deleteItemsByParentPackageName(packageName: String)
+    @Query(
+        "SELECT DISTINCT parent_id FROM home_screen_grid_items " +
+            "WHERE package_name = :packageName AND parent_id IS NOT NULL AND type != $ITEM_TYPE_FOLDER"
+    )
+    fun getFolderIdsOfPackage(packageName: String): List<Long>
 
-    @Query("UPDATE home_screen_grid_items SET `left` = `left` + :shiftBy WHERE parent_id == :folderId AND `left` > :shiftFrom AND id != :excludingId")
-    fun shiftFolderItems(folderId: Long, shiftFrom: Int, shiftBy: Int, excludingId: Long? = null)
+    @Query("UPDATE home_screen_grid_items SET `left` = :place, `right` = :place WHERE id = :id")
+    fun updateFolderPlace(id: Long, place: Int)
 
     @Query("UPDATE home_screen_grid_items SET `page` = `page` + :shiftBy WHERE `page` > :shiftFrom")
     fun shiftPage(shiftFrom: Int, shiftBy: Int)
 
+    /** Deletes the app [packageName] from the home screen, and tidies the folders it was in. */
     @Transaction
     fun deleteByPackageName(packageName: String) {
+        val folderIds = getFolderIdsOfPackage(packageName)
         deleteItemByPackageName(packageName)
-        deleteItemsByParentPackageName(packageName)
+        folderIds.forEach { tidyFolder(it) }
     }
+
+    /** Puts the items of [folderId] in [order]; IDs that are not in the folder are skipped. */
+    @Transaction
+    fun setFolderOrder(folderId: Long, order: List<Long>) {
+        FolderRules.placesFor(order, getFolderChildren(folderId)).forEach { (id, place) ->
+            updateFolderPlace(id, place)
+        }
+    }
+
+    /**
+     * After an item left [folderId]: an empty folder is deleted, the last item takes the place of
+     * its folder, and otherwise the gap is closed. See [FolderRules.tidy].
+     */
+    @Transaction
+    fun tidyFolder(folderId: Long) {
+        val folder = getItem(folderId)?.takeIf { it.type == ITEM_TYPE_FOLDER } ?: return
+        when (val tidy = FolderRules.tidy(getFolderChildren(folderId))) {
+            FolderTidy.Remove -> deleteItemById(folderId)
+            is FolderTidy.Dissolve -> {
+                updateItemPosition(
+                    folder.left, folder.top, folder.right, folder.bottom, folder.page, folder.docked,
+                    parentId = null, id = tidy.childId
+                )
+                deleteItemById(folderId)
+            }
+
+            is FolderTidy.Renumber -> tidy.places.forEach { (id, place) -> updateFolderPlace(id, place) }
+        }
+    }
+
+    private fun getFolderChildren(folderId: Long) =
+        getFolderItems(folderId).mapNotNull { child -> child.id?.let { FolderChild(it, child.left) } }
 }
