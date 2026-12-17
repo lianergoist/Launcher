@@ -1,6 +1,5 @@
 package org.fossify.home.activities
 
-import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
 import android.app.WallpaperManager
 import android.app.WallpaperManager.OnColorsChangedListener
@@ -33,7 +32,6 @@ import android.view.Gravity
 import android.view.Menu
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.animation.DecelerateInterpolator
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.net.toUri
@@ -97,20 +95,20 @@ import org.fossify.home.helpers.REQUEST_SET_DEFAULT
 import org.fossify.home.helpers.UNINSTALL_APP_REQUEST_CODE
 import org.fossify.home.interfaces.FlingListener
 import org.fossify.home.interfaces.ItemMenuListener
+import org.fossify.home.helpers.DrawerState
 import org.fossify.home.models.AppLauncher
 import org.fossify.home.models.HiddenIcon
 import org.fossify.home.models.HomeScreenGridItem
 import org.fossify.home.receivers.LockDeviceAdminReceiver
+import org.fossify.home.views.DrawerController
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 
 class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener {
     private var mTouchDownX = -1
     private var mTouchDownY = -1
-    private var mAllAppsFragmentY = 0
-    private var mWidgetsFragmentY = 0
     private var mScreenHeight = 0
+    private lateinit var appDrawer: DrawerController
+    private lateinit var widgetsDrawer: DrawerController
     private var mMoveGestureThreshold = 0
     private var mIgnoreUpEvent = false
     private var mIgnoreMoveEvents = false
@@ -159,8 +157,6 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         mDetector = GestureDetectorCompat(this, MyGestureListener(this))
 
         mScreenHeight = realScreenSize.y
-        mAllAppsFragmentY = mScreenHeight
-        mWidgetsFragmentY = mScreenHeight
         mMoveGestureThreshold = resources.getDimensionPixelSize(R.dimen.move_gesture_threshold)
 
         arrayOf(
@@ -168,9 +164,10 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
             binding.widgetsFragment.root as MyFragment<*>
         ).forEach { fragment ->
             fragment.setupFragment(this)
-            fragment.y = mScreenHeight.toFloat()
             fragment.beVisible()
         }
+        appDrawer = DrawerController(binding.allAppsFragment.root, mScreenHeight)
+        widgetsDrawer = DrawerController(binding.widgetsFragment.root, mScreenHeight)
 
         handleIntentAction(intent)
 
@@ -359,6 +356,9 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         } else if (binding.homeScreenGrid.resizeFrame.isVisible) {
             binding.homeScreenGrid.root.hideResizeLines()
             true
+        } else if (binding.homeScreenGrid.root.isFolderOpen()) {
+            binding.homeScreenGrid.root.closeFolder(redraw = true)
+            true
         } else {
             // this is a home launcher app, prevent back press from doing anything
             true
@@ -400,18 +400,9 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         super.onConfigurationChanged(newConfig)
         // the activity is not recreated on rotation (configChanges), so the hidden position
         // of the fragments has to follow the new screen height
-        val newScreenHeight = realScreenSize.y
-        if (newScreenHeight != mScreenHeight) {
-            val oldScreenHeight = mScreenHeight.toFloat()
-            mScreenHeight = newScreenHeight
-            arrayOf(binding.allAppsFragment.root, binding.widgetsFragment.root).forEach {
-                if (it.y == oldScreenHeight) {
-                    it.y = mScreenHeight.toFloat()
-                }
-            }
-            mAllAppsFragmentY = binding.allAppsFragment.root.y.toInt()
-            mWidgetsFragmentY = binding.widgetsFragment.root.y.toInt()
-        }
+        mScreenHeight = realScreenSize.y
+        appDrawer.heightChanged(mScreenHeight)
+        widgetsDrawer.heightChanged(mScreenHeight)
 
         binding.allAppsFragment.root.onConfigurationChanged()
         binding.widgetsFragment.root.onConfigurationChanged()
@@ -435,8 +426,8 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
             MotionEvent.ACTION_DOWN -> {
                 mTouchDownX = event.x.toInt()
                 mTouchDownY = event.y.toInt()
-                mAllAppsFragmentY = binding.allAppsFragment.root.y.toInt()
-                mWidgetsFragmentY = binding.widgetsFragment.root.y.toInt()
+                appDrawer.gestureStarted()
+                widgetsDrawer.gestureStarted()
                 mIgnoreUpEvent = false
             }
 
@@ -468,15 +459,9 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                     if (abs(diffY) > abs(diffX) && !mIgnoreYMoveEvents) {
                         mIgnoreXMoveEvents = true
                         if (isWidgetsFragmentExpanded()) {
-                            val newY = mWidgetsFragmentY - diffY
-                            binding.widgetsFragment.root.y = min(
-                                a = max(0f, newY), b = mScreenHeight.toFloat()
-                            )
+                            widgetsDrawer.dragBy(-diffY)
                         } else if (mLongPressedIcon == null) {
-                            val newY = mAllAppsFragmentY - diffY
-                            binding.allAppsFragment.root.y = min(
-                                a = max(0f, newY), b = mScreenHeight.toFloat()
-                            )
+                            appDrawer.dragBy(-diffY)
                         }
                     } else if (abs(diffX) > abs(diffY) && !mIgnoreXMoveEvents) {
                         mIgnoreYMoveEvents = true
@@ -497,25 +482,14 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                 resetFragmentTouches()
                 binding.homeScreenGrid.root.itemDraggingStopped()
 
-                if (!mIgnoreUpEvent) {
-                    if (!mIgnoreYMoveEvents) {
-                        if (binding.allAppsFragment.root.y < mScreenHeight * 0.5) {
-                            showFragment(binding.allAppsFragment)
-                        } else if (isAllAppsFragmentExpanded()) {
-                            hideFragment(binding.allAppsFragment)
-                        }
-
-                        if (binding.widgetsFragment.root.y < mScreenHeight * 0.5) {
-                            showFragment(binding.widgetsFragment)
-                        } else if (isWidgetsFragmentExpanded()) {
-                            hideFragment(binding.widgetsFragment)
-                        }
-                    }
-
-                    if (!mIgnoreXMoveEvents) {
-                        binding.homeScreenGrid.root.finalizeSwipe()
-                    }
+                if (!mIgnoreUpEvent && !mIgnoreXMoveEvents) {
+                    binding.homeScreenGrid.root.finalizeSwipe()
                 }
+
+                // a drawer under the finger always comes to rest, whichever way the gesture
+                // ended; a fling has opened or closed it already
+                settleDrawer(binding.allAppsFragment, appDrawer)
+                settleDrawer(binding.widgetsFragment, widgetsDrawer)
 
                 mIgnoreXMoveEvents = false
                 mIgnoreYMoveEvents = false
@@ -699,25 +673,31 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         binding.homeScreenGrid.root.fetchGridItems()
     }
 
-    fun isAllAppsFragmentExpanded() = binding.allAppsFragment.root.y != mScreenHeight.toFloat()
+    fun isAllAppsFragmentExpanded() = appDrawer.isExpanded
 
-    private fun isWidgetsFragmentExpanded() =
-        binding.widgetsFragment.root.y != mScreenHeight.toFloat()
+    private fun isWidgetsFragmentExpanded() = widgetsDrawer.isExpanded
+
+    private fun drawerOf(fragment: ViewBinding) =
+        if (fragment is WidgetsFragmentBinding) widgetsDrawer else appDrawer
+
+    private fun settleDrawer(fragment: ViewBinding, drawer: DrawerController) {
+        when (drawer.settleTarget()) {
+            DrawerState.Open -> showFragment(fragment)
+            DrawerState.Closed -> hideFragment(fragment)
+            else -> {}
+        }
+    }
 
     fun startHandlingTouches(touchDownY: Int) {
         mLongPressedIcon = null
         mTouchDownY = touchDownY
-        mAllAppsFragmentY = binding.allAppsFragment.root.y.toInt()
-        mWidgetsFragmentY = binding.widgetsFragment.root.y.toInt()
+        appDrawer.gestureStarted()
+        widgetsDrawer.gestureStarted()
         mIgnoreUpEvent = false
     }
 
     private fun showFragment(fragment: ViewBinding, animationDuration: Long = ANIMATION_DURATION) {
-        ObjectAnimator.ofFloat(fragment.root, "y", 0f).apply {
-            duration = animationDuration
-            interpolator = DecelerateInterpolator()
-            start()
-        }
+        drawerOf(fragment).open(animationDuration)
 
         window.navigationBarColor = resources.getColor(R.color.semitransparent_navigation)
         binding.homeScreenGrid.root.fragmentExpanded()
@@ -745,11 +725,8 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     }
 
     private fun hideFragment(fragment: ViewBinding, animationDuration: Long = ANIMATION_DURATION) {
-        ObjectAnimator.ofFloat(fragment.root, "y", mScreenHeight.toFloat()).apply {
-            duration = animationDuration
-            interpolator = DecelerateInterpolator()
-            start()
-        }
+        val drawer = drawerOf(fragment)
+        drawer.close(animationDuration)
 
         window.navigationBarColor = Color.TRANSPARENT
         binding.homeScreenGrid.root.fragmentCollapsed()
@@ -758,6 +735,10 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
             clearWidgetsSearch()
         }
         Handler(Looper.getMainLooper()).postDelayed({
+            // unless it was opened again meanwhile
+            if (drawer.isExpanded) {
+                return@postDelayed
+            }
             if (fragment is AllAppsFragmentBinding) {
                 fragment.allAppsGrid.scrollToPosition(0)
                 fragment.root.touchDownY = -1
@@ -817,7 +798,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     fun closeAppDrawer(delayed: Boolean = false) {
         if (isAllAppsFragmentExpanded()) {
             val close = {
-                binding.allAppsFragment.root.y = mScreenHeight.toFloat()
+                appDrawer.close(duration = 0L)
                 binding.allAppsFragment.allAppsGrid.scrollToPosition(0)
                 binding.allAppsFragment.root.touchDownY = -1
                 binding.homeScreenGrid.root.fragmentCollapsed()
@@ -834,7 +815,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     fun closeWidgetsFragment(delayed: Boolean = false) {
         if (isWidgetsFragmentExpanded()) {
             val close = {
-                binding.widgetsFragment.root.y = mScreenHeight.toFloat()
+                widgetsDrawer.close(duration = 0L)
                 binding.widgetsFragment.widgetsList.scrollToPosition(0)
                 clearWidgetsSearch()
                 binding.widgetsFragment.root.touchDownY = -1

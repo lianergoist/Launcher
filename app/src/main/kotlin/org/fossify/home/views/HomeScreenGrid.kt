@@ -1847,6 +1847,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         accessibilityHelper.invalidateRoot()
     }
 
+    fun isFolderOpen() = currentlyOpenFolder != null
+
     fun closeFolder(redraw: Boolean = false) {
         currentlyOpenFolder?.animateClosing {
             currentlyOpenFolder = null
