@@ -65,7 +65,6 @@ import org.fossify.home.helpers.GridLayout
 import org.fossify.home.helpers.ITEM_TYPE_ICON
 import org.fossify.home.helpers.ITEM_TYPE_SHORTCUT
 import org.fossify.home.helpers.ITEM_TYPE_WIDGET
-import org.fossify.home.helpers.WIDGET_HOST_ID
 import org.fossify.home.models.HomeScreenGridItem
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -124,7 +123,6 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             if (value == null) post { showWaitingItems() }
         }
     private var resizedWidget: HomeScreenGridItem? = null
-    private var isFirstDraw = true
 
     private val snapshotLoader = Executors.newSingleThreadExecutor { Thread(it, "home-snapshot-loader") }
     private var stopObservingHome: (() -> Unit)? = null
@@ -139,7 +137,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         getNextPageBound = { right - sideMargins.right - cellWidth / 2 },
         getPrevPageBound = { left + sideMargins.left + cellWidth / 2 },
         pageChangeStarted = {
-            widgetViews.forEach { it.resetTouches() }
+            widgets.allViews.forEach { it.resetTouches() }
             closeFolder()
             accessibilityHelper.invalidateRoot()
         }
@@ -155,10 +153,26 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     private var gridItems = ArrayList<HomeScreenGridItem>()
     private var gridCenters = ArrayList<Point>()
     private var draggedItemCurrentCoords = Pair(-1, -1)
-    private var widgetViews = ArrayList<MyAppWidgetHostView>()
 
-    val appWidgetHost = MyAppWidgetHost(context, WIDGET_HOST_ID)
-    private val appWidgetManager = AppWidgetManager.getInstance(context)
+    private val widgets = WidgetController(
+        context = context,
+        container = this,
+        placeView = { view, item -> updateWidgetPositionAndSize(view, item) },
+        isPlaceable = { !it.outOfBounds() },
+        rebind = { item -> post { bindWidget(item) } },
+        onLongPress = { item, x, y ->
+            val activity = context as? MainActivity
+            if (activity?.isAllAppsFragmentExpanded() == false) {
+                activity.showHomeIconMenu(x, y, currentCopyOf(item), false)
+                performHapticFeedback()
+            }
+        },
+        onIgnoredTouch = { hideResizeLines() },
+    )
+    val appWidgetHost: MyAppWidgetHost
+        get() = widgets.host
+    private val appWidgetManager: AppWidgetManager
+        get() = widgets.manager
 
     private val accessibilityHelper = HomeScreenGridTouchHelper(this)
     var itemClickListener: ((HomeScreenGridItem) -> Unit)? = null
@@ -316,16 +330,25 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
         waitingItems = null
         gridItems = ArrayList(items)
-        // a widget removed elsewhere, e.g. with its app, takes its view along
-        val widgetIds = items.filter { it.type == ITEM_TYPE_WIDGET }.map { it.widgetId }.toSet()
-        widgetViews.filter { it.tag !in widgetIds }.forEach { removeView(it) }
-        widgetViews.removeIf { it.tag !in widgetIds }
         // a folder's icon is built from its apps, so only once they are all in the list
         gridItems.filter { it.type == ITEM_TYPE_FOLDER }.forEach { folder ->
             folder.drawable = folder.toFolder().generateDrawable()
         }
+        syncWidgets()
         accessibilityHelper.invalidateRoot()
         redrawGrid()
+    }
+
+    /** Makes the widget views match the items shown now, once the cells are known. */
+    private fun syncWidgets() {
+        if (cells.isEmpty()) {
+            if (width == 0 || height == 0) {
+                // relayoutGrid() syncs once the size is known
+                return
+            }
+            fillCellSizes()
+        }
+        widgets.sync(gridItems)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -350,13 +373,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             }
 
             fillCellSizes()
-            widgetViews.forEach { widgetView ->
-                val item = gridItems.firstOrNull {
-                    it.type == ITEM_TYPE_WIDGET && it.widgetId == widgetView.tag
-                } ?: return@forEach
-                updateWidgetPositionAndSize(widgetView, item)
-                widgetView.requestLayout()
-            }
+            widgets.sync(gridItems)
+            widgets.allViews.forEach { it.requestLayout() }
             redrawGrid()
         }
     }
@@ -369,9 +387,9 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             gridCenters.clear()
             baseIconMargin =
                 GridLayout.baseIconMargin(context.resources.getDimension(R.dimen.icon_side_margin), columnCount)
-            isFirstDraw = true
-            widgetViews.forEach { removeView(it) }
-            widgetViews.clear()
+            // the views are made again for the new cells; the widget IDs stay
+            widgets.clear()
+            syncWidgets()
             redrawGrid()
         }
     }
@@ -390,7 +408,6 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
     fun removeAppIcon(item: HomeScreenGridItem) {
         removeItemFromHomeScreen(item)
-        removeView(widgetViews.firstOrNull { it.tag == item.widgetId })
 
         gridItems.removeIf { it.id == item.id }
         if (pager.isOutsideOfPageRange()) {
@@ -403,8 +420,6 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
     fun removeWidget(item: HomeScreenGridItem) {
         removeItemFromHomeScreen(item)
-        removeView(widgetViews.firstOrNull { it.tag == item.widgetId })
-        widgetViews.removeIf { it.tag == item.widgetId }
         gridItems.removeIf { it.id == item.id }
     }
 
@@ -426,8 +441,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         }
 
         if (item.type == ITEM_TYPE_WIDGET) {
-            val widgetId = item.widgetId
-            context.homeRepository.write { appWidgetHost.deleteAppWidgetId(widgetId) }
+            widgets.rebindEnded(item)
+            widgets.release(item.widgetId)
         }
 
         if (
@@ -485,7 +500,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             && draggedItemCurrentCoords.second == -1 && draggedItem != null
         ) {
             if (draggedItem!!.type == ITEM_TYPE_WIDGET) {
-                val draggedWidgetView = widgetViews.firstOrNull { it.tag == draggedItem?.widgetId }
+                val draggedWidgetView = draggedItem?.let { widgets.viewFor(it.widgetId) }
                 if (draggedWidgetView != null) {
                     draggedWidgetView.buildDrawingCache()
                     draggedItem!!.drawable = Bitmap.createBitmap(draggedWidgetView.drawingCache)
@@ -546,7 +561,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
     // figure out at which cell was the item dropped, if it is empty
     fun itemDraggingStopped() {
-        widgetViews.forEach {
+        widgets.allViews.forEach {
             it.hasLongPressed = false
         }
 
@@ -563,11 +578,13 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    fun widgetLongPressed(item: HomeScreenGridItem) {
-        resizedWidget = currentCopyOf(item)
+    fun widgetLongPressed(pressedItem: HomeScreenGridItem) {
+        // the resize changes the copy the grid and WidgetController.layout() use
+        val item = currentCopyOf(pressedItem)
+        resizedWidget = item
         redrawGrid()
 
-        val widgetView = widgetViews.firstOrNull { it.tag == resizedWidget!!.widgetId }
+        val widgetView = widgets.viewFor(resizedWidget!!.widgetId)
         binding.resizeFrame.beGone()
         if (widgetView != null) {
             val viewX = widgetView.x.toInt()
@@ -646,7 +663,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         }
 
         binding.resizeFrame.beGone()
-        widgetViews.firstOrNull { it.tag == resizedWidget!!.widgetId }?.apply {
+        widgets.viewFor(resizedWidget!!.widgetId)?.apply {
             ignoreTouches = false
             setOnTouchListener(null)
         }
@@ -1088,7 +1105,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                         docked = false,
                         parentId = null
                     )
-                    val widgetView = widgetViews.firstOrNull { it.tag == widgetItem.widgetId }
+                    val widgetView = widgets.viewFor(widgetItem.widgetId)
                     if (widgetView != null && !widgetItem.outOfBounds()) {
                         post {
                             val widgetPos = calculateWidgetPos(widgetItem.getTopLeft(rowCount))
@@ -1114,7 +1131,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 }
             } else {
                 performHapticFeedback()
-                widgetViews.firstOrNull { it.tag == draggedItem?.widgetId }?.apply {
+                draggedItem?.let { widgets.viewFor(it.widgetId) }?.apply {
                     post {
                         beVisible()
                     }
@@ -1133,10 +1150,12 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         }
 
         val activity = context as MainActivity
-        val appWidgetProviderInfo = item.providerInfo
-            ?: appWidgetManager!!.installedProviders
-                .firstOrNull { it.provider.className == item.className }
-        if (appWidgetProviderInfo != null) {
+        val appWidgetProviderInfo = widgets.providerOf(item)
+        if (appWidgetProviderInfo == null) {
+            widgets.rebindEnded(item)
+        } else {
+            // until it is placed or removed, a snapshot must not start a second binding
+            widgets.rebindStarted(item)
             item.widgetId = appWidgetHost.allocateAppWidgetId()
             val widgetId = item.widgetId
             val itemId = item.id!!
@@ -1177,33 +1196,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         appWidgetProviderInfo: AppWidgetProviderInfo,
         item: HomeScreenGridItem,
     ) {
-        if (reuseExistingWidgetViewIfPresent(item)) {
-            return
-        }
-
-        // we have to pass the base context here, else there will be errors with the themes
-        val widgetView = appWidgetHost.createView(
-            (context as MainActivity).baseContext,
-            item.widgetId,
-            appWidgetProviderInfo
-        ) as MyAppWidgetHostView
-        widgetView.tag = item.widgetId
-        widgetView.setAppWidget(item.widgetId, appWidgetProviderInfo)
-        widgetView.longPressListener = { x, y ->
-            val activity = context as? MainActivity
-            if (activity?.isAllAppsFragmentExpanded() == false) {
-                activity.showHomeIconMenu(x, widgetView.y, currentCopyOf(item), false)
-                performHapticFeedback()
-            }
-        }
-
-        widgetView.onIgnoreInterceptedListener = {
-            hideResizeLines()
-        }
-
-        val widgetSize = updateWidgetPositionAndSize(widgetView, item)
-        addView(widgetView, widgetSize.width, widgetSize.height)
-        widgetViews.add(widgetView)
+        widgets.place(item, appWidgetProviderInfo)
 
         // remove the drawable so that it gets refreshed on long press
         item.drawable = null
@@ -1244,12 +1237,6 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         widgetView.layoutParams?.width = widgetWidth
         widgetView.layoutParams?.height = widgetHeight
         return Size(widgetWidth, widgetHeight)
-    }
-
-    private fun reuseExistingWidgetViewIfPresent(item: HomeScreenGridItem): Boolean {
-        val existingWidgetView = widgetViews.firstOrNull { it.tag == item.widgetId } ?: return false
-        updateWidgetPositionAndSize(existingWidgetView, item)
-        return true
     }
 
     // A widget fills its cells, so it starts at the corner of its top left cell: the cell's Rect
@@ -1348,45 +1335,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 }
         }
 
-        if (isFirstDraw) {
-            gridItems
-                .filter { it.type == ITEM_TYPE_WIDGET && !it.outOfBounds() }
-                .forEach { item ->
-                    if (reuseExistingWidgetViewIfPresent(item)) {
-                        return@forEach
-                    }
-
-                    val providerInfo = item.providerInfo
-                        ?: appWidgetManager!!.installedProviders
-                            .firstOrNull { it.provider.className == item.className }
-
-                    if (providerInfo != null) {
-                        val boundProvider =
-                            appWidgetManager?.getAppWidgetInfo(item.widgetId)?.provider
-                        if (boundProvider == providerInfo.provider) {
-                            placeAppWidget(providerInfo, item)
-                        } else {
-                            // The stored widget ID is stale, e.g. after restoring the database
-                            // from a backup or after the ID was deleted on grid resize (#197).
-                            // Re-allocate and re-bind it, otherwise the widget stays stuck in
-                            // its initial "loading" layout forever (#146).
-                            post {
-                                bindWidget(item)
-                            }
-                        }
-                    } else {
-                        removeWidget(item)
-                    }
-                }
-        } else {
-            gridItems
-                .filter { it.type == ITEM_TYPE_WIDGET && !it.outOfBounds() }
-                .forEach { item ->
-                    widgetViews.firstOrNull { it.tag == item.widgetId }?.also {
-                        updateWidgetPositionAndSize(it, item)
-                    }
-                }
-        }
+        // the views follow the pages while they are swiped; WidgetController creates and removes them
+        widgets.layout()
 
         // Only draw page indicators when there is a need for it
         if (pager.shouldDisplayPageChangeIndicator()) {
@@ -1526,8 +1476,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 )
                 newDrawable?.draw(canvas)
             } else if (draggedItem!!.type == ITEM_TYPE_WIDGET) {
-                // at first draw we are loading the widget from the database at some exact spot, not dragging it
-                if (!isFirstDraw) {
+                run {
                     val center = gridCenters.minBy {
                         abs(it.x - draggedItemCurrentCoords.first + sideMargins.left) + abs(it.y - draggedItemCurrentCoords.second + sideMargins.top)
                     }
@@ -1571,8 +1520,6 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 }
             }
         }
-
-        isFirstDraw = false
     }
 
     private fun fillCellSizes() {
@@ -1598,14 +1545,14 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     }
 
     fun fragmentExpanded() {
-        widgetViews.forEach {
+        widgets.allViews.forEach {
             it.ignoreTouches = true
         }
         closeFolder(true)
     }
 
     fun fragmentCollapsed() {
-        widgetViews.forEach {
+        widgets.allViews.forEach {
             it.ignoreTouches = false
         }
     }
