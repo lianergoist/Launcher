@@ -15,7 +15,7 @@ import org.fossify.home.models.HomeScreenGridItem
 
 @Database(
     entities = [AppLauncher::class, HomeScreenGridItem::class, HiddenIcon::class],
-    version = 5
+    version = AppsDatabase.VERSION
 )
 @TypeConverters(Converters::class)
 abstract class AppsDatabase : RoomDatabase() {
@@ -27,6 +27,14 @@ abstract class AppsDatabase : RoomDatabase() {
     abstract fun HiddenIconsDao(): HiddenIconsDao
 
     companion object {
+        /** The current schema version. Raising it needs a migration in [AppsDatabaseMigrations]. */
+        const val VERSION = 5
+
+        /** The oldest version the migrations start from. */
+        const val BASE_VERSION = 5
+
+        const val NAME = "apps.db"
+
         private var db: AppsDatabase? = null
 
         fun getInstance(context: Context): AppsDatabase {
@@ -36,8 +44,10 @@ abstract class AppsDatabase : RoomDatabase() {
                         db = Room.databaseBuilder(
                             context.applicationContext,
                             AppsDatabase::class.java,
-                            "apps.db"
-                        ).build()
+                            NAME
+                        )
+                            .apply { AppsDatabaseMigrations.ALL.forEach { addMigrations(it) } }
+                            .build()
                     }
                 }
             }
