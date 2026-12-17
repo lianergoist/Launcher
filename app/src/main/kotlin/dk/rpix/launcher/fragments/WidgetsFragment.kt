@@ -23,6 +23,7 @@ import dk.rpix.launcher.activities.MainActivity
 import dk.rpix.launcher.adapters.WidgetsAdapter
 import dk.rpix.launcher.databinding.WidgetsFragmentBinding
 import dk.rpix.launcher.extensions.config
+import dk.rpix.launcher.extensions.homeGrid
 import dk.rpix.launcher.extensions.getInitialCellSize
 import dk.rpix.launcher.extensions.setupDrawerBackground
 import dk.rpix.launcher.helpers.ITEM_TYPE_SHORTCUT
@@ -303,7 +304,8 @@ class WidgetsFragment(context: Context, attributeSet: AttributeSet) :
     }
 
     override fun onWidgetLongPressed(appWidget: AppWidget) {
-        if (appWidget.heightCells > context.config.homeRowCount - 1 || appWidget.widthCells > context.config.homeColumnCount) {
+        val grid = context.homeGrid
+        if (appWidget.heightCells > grid.rows - 1 || appWidget.widthCells > grid.columns) {
             context.showErrorToast(context.getString(R.string.widget_too_big))
             return
         }

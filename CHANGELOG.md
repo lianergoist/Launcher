@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Apps of a work profile are shown in the app drawer, with the work badge, and can be put on the home screen, started, hidden and uninstalled from the work profile only
 - A private space (Android 15 and later, with Rpix as the default launcher) has its own section at the end of the app drawer, which can be locked and unlocked there; while it is locked none of its apps show, in a search neither
 - Widgets of a work profile can be added to the home screen, when the work profile's admin allows them
+- The home screen can have its own number of rows and columns in landscape; until they are set it uses those of portrait. Items that do not fit in landscape are kept and show again in portrait
+- An "Allow rotation" setting, off by default, lets the home screen follow the system's auto-rotate
 
 ### Changed
 - Renamed to Rpix Launcher, a fork of Fossify Launcher, with the new app ID `dk.rpix.launcher`
@@ -21,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Home screen icons are only deleted when an app is uninstalled. Apps that are disabled or on an unmounted SD card keep their place and are shown greyed out until they are available again ([#69])
 
 ### Fixed
+- Fixed home screen labels being off-centre under their icons in landscape
 - Fixed home screen icons disappearing with few columns and many rows, e.g. 2 × 10 in landscape on tablets and foldables
 - microG can be launched from the app drawer again ([#114])
 - Removed the "fake version" warning that sent users to Fossify's Play Store page, and the hidden checks that blocked the colour customization after many launches
