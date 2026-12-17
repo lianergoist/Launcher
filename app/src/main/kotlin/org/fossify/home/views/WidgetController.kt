@@ -6,6 +6,7 @@ import android.content.Context
 import android.util.Size
 import android.view.ViewGroup
 import org.fossify.home.helpers.WIDGET_HOST_ID
+import org.fossify.home.helpers.WidgetProviders
 import org.fossify.home.helpers.WidgetSync
 import org.fossify.home.models.HomeScreenGridItem
 
@@ -46,21 +47,23 @@ class WidgetController(
 
     fun viewFor(widgetId: Int): MyAppWidgetHostView? = views[widgetId]
 
+    private val context = context.applicationContext
+
     fun providerOf(item: HomeScreenGridItem): AppWidgetProviderInfo? =
-        item.providerInfo ?: manager.installedProviders.firstOrNull { it.provider.className == item.className }
+        item.providerInfo ?: WidgetProviders.find(context, WidgetProviders.all(context), item)
 
     /** Makes the views match [allItems]: the items shown now, of any type. */
     fun sync(allItems: List<HomeScreenGridItem>) {
-        val providers = manager.installedProviders
+        val providers = WidgetProviders.all(context)
         fun providerFor(item: HomeScreenGridItem) =
-            item.providerInfo ?: providers.firstOrNull { it.provider.className == item.className }
+            item.providerInfo ?: WidgetProviders.find(context, providers, item)
 
         val plan = WidgetSync.plan(
             shownIds = views.keys.toSet(),
             items = allItems,
             isPlaceable = isPlaceable,
             hasProvider = { providerFor(it) != null },
-            isBound = { manager.getAppWidgetInfo(it.widgetId)?.provider == providerFor(it)?.provider },
+            isBound = { WidgetProviders.isSame(manager.getAppWidgetInfo(it.widgetId), providerFor(it)) },
             rebinding = rebinding,
         )
 

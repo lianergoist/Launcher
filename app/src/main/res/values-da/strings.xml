@@ -20,4 +20,9 @@
     <string name="lock_device_admin_warning">Deaktivering af administratortilladelser vil deaktivere funktionen dobbelttryk for at låse skærmen.</string>
     <string name="show_app_labels">Vis app-navne</string>
     <string name="app_not_available">Appen er ikke tilgængelig lige nu</string>
+    <!-- Private space -->
+    <string name="private_space">Privat område</string>
+    <string name="private_space_lock">Lås</string>
+    <string name="private_space_unlock">Lås op</string>
+    <string name="private_space_settings">Indstillinger for privat område</string>
 </resources>

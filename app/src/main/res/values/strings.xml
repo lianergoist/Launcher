@@ -24,4 +24,9 @@
         https://github.com/FossifyOrg/Commons/tree/master/commons/src/main/res
     -->
     <string name="app_not_available">This app isn\'t available right now</string>
+    <!-- Private space -->
+    <string name="private_space">Private space</string>
+    <string name="private_space_lock">Lock</string>
+    <string name="private_space_unlock">Unlock</string>
+    <string name="private_space_settings">Private space settings</string>
 </resources>

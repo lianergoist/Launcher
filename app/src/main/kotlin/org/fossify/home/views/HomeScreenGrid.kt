@@ -74,6 +74,7 @@ import org.fossify.home.helpers.GridLayout
 import org.fossify.home.helpers.ITEM_TYPE_ICON
 import org.fossify.home.helpers.ITEM_TYPE_SHORTCUT
 import org.fossify.home.helpers.ITEM_TYPE_WIDGET
+import org.fossify.home.helpers.WidgetProviders
 import org.fossify.home.models.HomeScreenGridItem
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -351,7 +352,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     private fun onHomeSnapshot(snapshot: HomeSnapshot) {
         // the icons are loaded off the UI thread
         snapshotLoader.execute {
-            val providers = appWidgetManager.installedProviders
+            val providers = WidgetProviders.all(context)
             // a pinned shortcut whose icon was lost cannot be shown or launched again
             val brokenShortcuts = snapshot.items
                 .filter { it.type == ITEM_TYPE_SHORTCUT && it.icon == null }
@@ -367,7 +368,11 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                         } else if (type == ITEM_TYPE_SHORTCUT) {
                             drawable = icon?.toDrawable(context.resources)
                         }
-                        providerInfo = providers.firstOrNull { it.provider.className == className }
+                        providerInfo = if (type == ITEM_TYPE_WIDGET) {
+                            WidgetProviders.find(context, providers, this)
+                        } else {
+                            null
+                        }
                     }
                 }
 

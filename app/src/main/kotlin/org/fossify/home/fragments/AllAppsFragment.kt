@@ -15,6 +15,7 @@ import org.fossify.commons.extensions.hideKeyboard
 import org.fossify.commons.extensions.normalizeString
 import org.fossify.commons.views.MyGridLayoutManager
 import org.fossify.home.activities.MainActivity
+import androidx.recyclerview.widget.GridLayoutManager
 import org.fossify.home.adapters.LaunchersAdapter
 import org.fossify.home.databinding.AllAppsFragmentBinding
 import org.fossify.home.extensions.config
@@ -24,10 +25,12 @@ import org.fossify.home.helpers.AppIconCache
 import androidx.core.graphics.drawable.toDrawable
 import org.fossify.home.extensions.launchApp
 import org.fossify.home.extensions.setupDrawerBackground
+import org.fossify.home.helpers.DrawerList
 import org.fossify.home.helpers.ITEM_TYPE_ICON
 import org.fossify.home.interfaces.AllAppsListener
 import org.fossify.home.models.AppLauncher
 import org.fossify.home.models.HomeScreenGridItem
+import org.fossify.home.models.PrivateSpace
 
 class AllAppsFragment(
     context: Context,
@@ -39,6 +42,14 @@ class AllAppsFragment(
     var ignoreTouches = false
 
     private var launchers = emptyList<AppLauncher>()
+
+    // shown in its own section below the other apps, see Profiles.privateSpace
+    private var privateSpace: PrivateSpace? = null
+
+    private val byTitle = compareBy<AppLauncher>(
+        { it.title.normalizeString().lowercase() },
+        { it.packageName }
+    )
 
     @SuppressLint("ClickableViewAccessibility")
     override fun setupFragment(activity: MainActivity) {
@@ -150,14 +161,19 @@ class AllAppsFragment(
     }
 
     fun gotLaunchers(appLaunchers: List<AppLauncher>) {
-        launchers = appLaunchers.sortedWith(
-            compareBy(
-                { it.title.normalizeString().lowercase() },
-                { it.packageName }
-            )
-        )
+        launchers = appLaunchers.sortedWith(byTitle)
 
         setupAdapter(launchers)
+    }
+
+    /** [space] null when there is no private space, or the launcher may not show it. */
+    fun gotPrivateSpace(space: PrivateSpace?) {
+        val sorted = space?.copy(apps = space.apps.sortedWith(byTitle))
+        activity?.runOnUiThread {
+            if (sorted == privateSpace) return@runOnUiThread
+            privateSpace = sorted
+            submitList(launchers)
+        }
     }
 
     private fun getAdapter() = binding.allAppsGrid.adapter as? LaunchersAdapter
@@ -182,6 +198,15 @@ class AllAppsFragment(
                 }.apply {
                     binding.allAppsGrid.itemAnimator = null
                     binding.allAppsGrid.adapter = this
+                    // the header of the private space takes a whole row
+                    layoutManager.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                        override fun getSpanSize(position: Int) =
+                            if (getItemViewType(position) == LaunchersAdapter.VIEW_TYPE_PRIVATE_SPACE) {
+                                layoutManager.spanCount
+                            } else {
+                                1
+                            }
+                    }
                 }
             }
 
@@ -226,6 +251,14 @@ class AllAppsFragment(
         binding.noResultsPlaceholder.beVisibleIf(itemCount != null && itemCount == 0)
     }
 
+    override fun onPrivateSpaceLockClicked(lock: Boolean) {
+        activity?.setPrivateSpaceLocked(lock)
+    }
+
+    override fun onPrivateSpaceSettingsClicked() {
+        activity?.openPrivateSpaceSettings()
+    }
+
     override fun onAppLauncherLongPressed(x: Float, y: Float, appLauncher: AppLauncher) {
         val gridItem = HomeScreenGridItem(
             id = null,
@@ -265,17 +298,14 @@ class AllAppsFragment(
     }
 
     private fun submitList(items: List<AppLauncher>) {
-        val searchQuery = binding.searchBar.getCurrentQuery()
-        val filtered = if (searchQuery.isNotEmpty()) {
-            items.filter {
-                it.title.normalizeString()
-                    .contains(searchQuery.normalizeString(), ignoreCase = true)
-            }
-        } else {
-            items
-        }
+        val entries = DrawerList.entries(
+            apps = items,
+            privateSpace = privateSpace,
+            query = binding.searchBar.getCurrentQuery(),
+            normalize = { it.normalizeString() }
+        )
 
-        getAdapter()?.submitList(filtered) {
+        getAdapter()?.submitList(entries) {
             showNoResultsPlaceholderIfNeeded()
         }
     }

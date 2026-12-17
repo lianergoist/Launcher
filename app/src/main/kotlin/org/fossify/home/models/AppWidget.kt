@@ -3,6 +3,7 @@ package org.fossify.home.models
 import android.appwidget.AppWidgetProviderInfo
 import android.content.pm.ActivityInfo
 import android.graphics.drawable.Drawable
+import org.fossify.home.helpers.OWN_USER
 
 data class AppWidget(
     var appPackageName: String,
@@ -15,7 +16,8 @@ data class AppWidget(
     val isShortcut: Boolean,
     val className: String,      // identifier to know which app widget are we using
     val providerInfo: AppWidgetProviderInfo?,       // used at widgets
-    val activityInfo: ActivityInfo?                 // used at shortcuts
+    val activityInfo: ActivityInfo?,                // used at shortcuts
+    val userSerial: Long = OWN_USER,                // the profile of the app, see Profiles
 ) : WidgetsListItem() {
     override fun getHashToCompare() = getStringToCompare().hashCode()
 

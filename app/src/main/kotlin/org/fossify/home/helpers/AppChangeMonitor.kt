@@ -1,5 +1,6 @@
 package org.fossify.home.helpers
 
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -31,6 +32,9 @@ object AppChangeMonitor {
 
         /** A work profile was added, removed, paused, turned on or unlocked: every app list may have changed. */
         fun onProfilesChanged()
+
+        /** The private space was added, removed, locked or unlocked, or one of its apps changed. */
+        fun onPrivateSpaceChanged()
     }
 
     /**
@@ -55,6 +59,7 @@ object AppChangeMonitor {
         }
 
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
+            if (privateSpaceChanged(user)) return
             val app = appOf(user, packageName) ?: return
             AppIconCache.evict(app)
             listener?.onPackageRemoved(app) ?: run { fullRefreshNeeded = true }
@@ -81,9 +86,23 @@ object AppChangeMonitor {
 
     private val profileReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            listener?.onProfilesChanged() ?: run { fullRefreshNeeded = true }
+            if (intent.action in PRIVATE_SPACE_ACTIONS) {
+                // sent for a work profile as well, which the managed profile actions cover already
+                listener?.onPrivateSpaceChanged()
+            } else {
+                listener?.onProfilesChanged() ?: run { fullRefreshNeeded = true }
+            }
         }
     }
+
+    // sent for every kind of profile since Android 15, the private space included; registered there only
+    @SuppressLint("InlinedApi")
+    private val PRIVATE_SPACE_ACTIONS = setOf(
+        Intent.ACTION_PROFILE_ADDED,
+        Intent.ACTION_PROFILE_REMOVED,
+        Intent.ACTION_PROFILE_AVAILABLE,
+        Intent.ACTION_PROFILE_UNAVAILABLE,
+    )
 
     fun register(context: Context) {
         if (registered) return
@@ -97,6 +116,9 @@ object AppChangeMonitor {
             addAction(Intent.ACTION_MANAGED_PROFILE_AVAILABLE)
             addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
             addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                PRIVATE_SPACE_ACTIONS.forEach(::addAction)
+            }
         }
         // Sent by the system only, so nobody else needs to reach it. Before Android 13 the flag is
         // left out: ContextCompat then needs a permission that Fossify Commons removes from the
@@ -110,11 +132,23 @@ object AppChangeMonitor {
     }
 
     private fun changed(user: UserHandle, packageNames: Set<String>) {
+        if (privateSpaceChanged(user)) return
         val apps = packageNames.mapNotNull { appOf(user, it) }.toSet()
         if (apps.isEmpty()) return
         // an update can bring a new icon
         apps.forEach { AppIconCache.evict(it) }
         listener?.onPackagesChanged(apps) ?: run { fullRefreshNeeded = true }
+    }
+
+    /**
+     * True if [user] is the private space: its apps are read again as a whole, since they are
+     * kept in memory only. Without a listener there is nothing to do, the next resume reads them.
+     */
+    private fun privateSpaceChanged(user: UserHandle): Boolean {
+        if (user != Profiles.privateSpace(appContext)) return false
+        AppIconCache.evictUser(Profiles.serialOf(appContext, user))
+        listener?.onPrivateSpaceChanged()
+        return true
     }
 
     /** The app [packageName] of [user], or null when the launcher does not show that profile. */

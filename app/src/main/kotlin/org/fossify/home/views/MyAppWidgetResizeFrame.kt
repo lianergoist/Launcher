@@ -13,6 +13,7 @@ import org.fossify.home.R
 import org.fossify.home.extensions.config
 import org.fossify.home.extensions.getCellCount
 import org.fossify.home.helpers.MAX_CLICK_DURATION
+import org.fossify.home.helpers.WidgetProviders
 import org.fossify.home.models.HomeScreenGridItem
 
 @SuppressLint("ViewConstructor")
@@ -72,9 +73,9 @@ class MyAppWidgetResizeFrame(context: Context, attrs: AttributeSet, defStyle: In
         this.cellHeight = cellHeight
         this.sideMargins = sideMargins
         this.resizedItem = gridItem
-        val providerInfo = gridItem.providerInfo ?: AppWidgetManager.getInstance(context)!!.installedProviders.firstOrNull {
-            it.provider.className == gridItem.className
-        } ?: return
+        val providerInfo = gridItem.providerInfo
+            ?: WidgetProviders.find(context, WidgetProviders.all(context), gridItem)
+            ?: return
 
         minResizeWidthCells = Math.min(context.config.homeColumnCount, context.getCellCount(providerInfo.minResizeWidth))
         minResizeHeightCells = Math.min(context.config.homeRowCount, context.getCellCount(providerInfo.minResizeHeight))

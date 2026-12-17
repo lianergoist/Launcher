@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 - Apps of a work profile are shown in the app drawer, with the work badge, and can be put on the home screen, started, hidden and uninstalled from the work profile only
+- A private space (Android 15 and later, with Fossify Launcher as the default launcher) has its own section at the end of the app drawer, which can be locked and unlocked there; while it is locked none of its apps show, in a search neither
+- Widgets of a work profile can be added to the home screen, when the work profile's admin allows them
 
 ### Changed
 - The app list is now updated when apps are installed, updated or uninstalled, instead of being rebuilt every time you return to the home screen ([#229], [#449])
