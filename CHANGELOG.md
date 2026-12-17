@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Changed
 - The app list is now updated when apps are installed, updated or uninstalled, instead of being rebuilt every time you return to the home screen ([#229], [#449])
-- Home screen icons of apps on an unmounted SD card are no longer deleted ([#69])
+- Home screen icons are only deleted when an app is uninstalled. Apps that are disabled or on an unmounted SD card keep their place and are shown greyed out until they are available again ([#69])
 
 ### Fixed
 - Fixed search and scrolling becoming slow after long use ([#431])

@@ -23,4 +23,5 @@
         Haven't found some strings? There's more at
         https://github.com/FossifyOrg/Commons/tree/master/commons/src/main/res
     -->
+    <string name="app_not_available">This app isn\'t available right now</string>
 </resources>
