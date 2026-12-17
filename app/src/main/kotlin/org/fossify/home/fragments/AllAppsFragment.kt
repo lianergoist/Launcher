@@ -18,6 +18,10 @@ import org.fossify.home.activities.MainActivity
 import org.fossify.home.adapters.LaunchersAdapter
 import org.fossify.home.databinding.AllAppsFragmentBinding
 import org.fossify.home.extensions.config
+import org.fossify.home.extensions.drawerIconLoadSize
+import org.fossify.home.extensions.homeIconLoadSize
+import org.fossify.home.helpers.AppIconCache
+import androidx.core.graphics.drawable.toDrawable
 import org.fossify.home.extensions.launchApp
 import org.fossify.home.extensions.setupDrawerBackground
 import org.fossify.home.helpers.ITEM_TYPE_ICON
@@ -236,7 +240,11 @@ class AllAppsFragment(
             icon = null,
             docked = false,
             parentId = null,
-            drawable = appLauncher.drawable
+            drawable = AppIconCache.getCached(
+                context, appLauncher.packageName, appLauncher.activityName, context.homeIconLoadSize
+            )?.toDrawable(resources) ?: AppIconCache.getCached(
+                context, appLauncher.packageName, appLauncher.activityName, context.drawerIconLoadSize
+            )?.toDrawable(resources)
         )
 
         activity?.showHomeIconMenu(x, y, gridItem, true)

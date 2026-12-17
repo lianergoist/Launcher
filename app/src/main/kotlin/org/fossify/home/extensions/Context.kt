@@ -23,7 +23,9 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.drawable.toDrawable
 import org.fossify.commons.helpers.isQPlus
 import org.fossify.commons.helpers.isSPlus
+import org.fossify.home.R
 import org.fossify.home.databases.AppsDatabase
+import org.fossify.home.helpers.AppIconCache
 import org.fossify.home.helpers.Config
 import org.fossify.home.interfaces.AppLaunchersDao
 import org.fossify.home.interfaces.HiddenIconsDao
@@ -103,23 +105,31 @@ fun Context.isAppAvailable(packageName: String): Boolean {
  * The icon for an app on the home screen. An app that is disabled or on an unmounted SD card gets
  * a faded grey icon, so that it is kept, but visibly cannot be opened.
  */
-fun Context.getHomeIconDrawable(packageName: String): Drawable? {
-    if (isAppAvailable(packageName)) {
-        return getDrawableForPackageName(packageName)
+fun Context.getHomeIconDrawable(packageName: String, activityName: String): Drawable? {
+    val size = homeIconLoadSize
+    AppIconCache.load(this, packageName, activityName, size)?.let {
+        return it.toDrawable(resources)
     }
 
     val icon = getDrawableForPackageName(packageName) ?: packageManager.defaultActivityIcon
-    return icon.toUnavailableIcon(this)
+    return icon.toUnavailableIcon(this, size)
 }
 
-private const val UNAVAILABLE_ICON_FALLBACK_SIZE = 192
 private const val UNAVAILABLE_ICON_ALPHA = 110
+
+/** Home screen icons are loaded at the largest size they are drawn at, so they are never scaled up. */
+val Context.homeIconLoadSize: Int
+    get() = resources.getDimensionPixelSize(R.dimen.max_home_icon_size)
+
+/** The size of the icons in the app drawer. */
+val Context.drawerIconLoadSize: Int
+    get() = resources.getDimensionPixelSize(R.dimen.launcher_icon_size)
 
 // Baked into a bitmap, because the grid draws copies made from the drawable's constant state,
 // which leave out a color filter
-private fun Drawable.toUnavailableIcon(context: Context): Drawable {
-    val width = intrinsicWidth.takeIf { it > 0 } ?: UNAVAILABLE_ICON_FALLBACK_SIZE
-    val height = intrinsicHeight.takeIf { it > 0 } ?: UNAVAILABLE_ICON_FALLBACK_SIZE
+private fun Drawable.toUnavailableIcon(context: Context, size: Int): Drawable {
+    val width = size
+    val height = size
     val source = toBitmap(width, height)
     val faded = createBitmap(width, height)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
