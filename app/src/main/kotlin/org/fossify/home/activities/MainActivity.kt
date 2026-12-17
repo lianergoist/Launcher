@@ -18,7 +18,6 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.os.Handler
@@ -39,7 +38,6 @@ import androidx.core.view.GestureDetectorCompat
 import androidx.core.view.isVisible
 import androidx.core.view.iterator
 import androidx.viewbinding.ViewBinding
-import kotlinx.collections.immutable.toImmutableList
 import org.fossify.commons.extensions.appLaunched
 import org.fossify.commons.extensions.beVisible
 import org.fossify.commons.extensions.getContrastColor
@@ -95,7 +93,11 @@ import org.fossify.home.helpers.REQUEST_SET_DEFAULT
 import org.fossify.home.helpers.UNINSTALL_APP_REQUEST_CODE
 import org.fossify.home.interfaces.FlingListener
 import org.fossify.home.interfaces.ItemMenuListener
+import org.fossify.home.helpers.CellRect
 import org.fossify.home.helpers.DrawerState
+import org.fossify.home.helpers.DropPlanner
+import org.fossify.home.helpers.Footprint
+import org.fossify.home.helpers.PageCell
 import org.fossify.home.models.AppLauncher
 import org.fossify.home.models.HiddenIcon
 import org.fossify.home.models.HomeScreenGridItem
@@ -525,13 +527,14 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                     shortcutInfo,
                     resources.displayMetrics.densityDpi
                 )
-                val (page, rect) = findFirstEmptyCell()
+                val target = findFirstEmptyCell()
+                val page = target.page
                 val gridItem = HomeScreenGridItem(
                     id = null,
-                    left = rect.left,
-                    top = rect.top,
-                    right = rect.right,
-                    bottom = rect.bottom,
+                    left = target.column,
+                    top = target.row,
+                    right = target.column,
+                    bottom = target.row,
                     page = page,
                     packageName = shortcutInfo.`package`,
                     activityName = "",
@@ -561,38 +564,18 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         }
     }
 
-    private fun findFirstEmptyCell(): Pair<Int, Rect> {
-        val gridItems = homeScreenGridItemsDB.getAllItems() as ArrayList<HomeScreenGridItem>
-        val maxPage = gridItems.maxOf { it.page }
-        val occupiedCells = ArrayList<Triple<Int, Int, Int>>()
-        gridItems.toImmutableList().filter { it.parentId == null }.forEach { item ->
-            for (xCell in item.left..item.right) {
-                for (yCell in item.top..item.bottom) {
-                    occupiedCells.add(Triple(item.page, xCell, yCell))
-                }
-            }
+    /** Where a shortcut pinned by another app goes: the first empty cell, else a new page. */
+    private fun findFirstEmptyCell(): PageCell {
+        val items = homeScreenGridItemsDB.getAllItems().filter { it.parentId == null }.map {
+            Footprint(
+                id = it.id,
+                cells = CellRect(it.left, it.top, it.right, it.bottom),
+                kind = Footprint.Kind.ICON,
+                docked = it.docked,
+                page = it.page
+            )
         }
-
-        for (page in 0 until maxPage) {
-            for (checkedYCell in 0 until config.homeColumnCount) {
-                for (checkedXCell in 0 until config.homeRowCount - 1) {
-                    val wantedCell = Triple(page, checkedXCell, checkedYCell)
-                    if (!occupiedCells.contains(wantedCell)) {
-                        return Pair(
-                            first = page,
-                            second = Rect(
-                                wantedCell.second,
-                                wantedCell.third,
-                                wantedCell.second,
-                                wantedCell.third
-                            )
-                        )
-                    }
-                }
-            }
-        }
-
-        return Pair(maxPage + 1, Rect(0, 0, 0, 0))
+        return DropPlanner.firstEmptyCell(items, config.homeColumnCount, config.homeRowCount)
     }
 
     // some devices ACTION_MOVE keeps triggering for the whole long press duration, but we are interested in real moves only, when coords change
