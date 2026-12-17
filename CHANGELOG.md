@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Apps of a work profile are shown in the app drawer, with the work badge, and can be put on the home screen, started, hidden and uninstalled from the work profile only
 - A private space (Android 15 and later, with Fossify Launcher as the default launcher) has its own section at the end of the app drawer, which can be locked and unlocked there; while it is locked none of its apps show, in a search neither
 - Widgets of a work profile can be added to the home screen, when the work profile's admin allows them
+- The rows and columns of the home screen can be set separately for portrait and landscape. Landscape starts with the counts of portrait, and items that do not fit in landscape are kept and show again in portrait
+- An "Allow rotation" setting, off by default, lets the home screen follow the system's auto-rotate. Large screens with Android 16 may rotate the home screen anyway, so there the landscape counts are always shown
+- The home screen can be exported to a file and imported again, on this device or another one, under Backups in the settings: the grid, folders, widgets, pinned shortcuts and hidden icons. Apps that are not installed are left out, and restored widgets are bound again ([#94])
+- Icon packs made for ADW or Nova Launcher can be chosen under Icon pack in the settings. Apps the pack has no icon for get its background, mask and frame, if it has them, and work apps keep their badge. Updating or uninstalling the pack is picked up at once ([#22])
 
 ### Changed
 - The app list is now updated when apps are installed, updated or uninstalled, instead of being rebuilt every time you return to the home screen ([#229], [#449])
@@ -30,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removing the last app from a folder no longer leaves an empty folder without an icon, and a folder with one app left turns back into that app
 - Uninstalling the app a folder was made from no longer deletes the folder and the apps in it
 - A folder's menu no longer shows the shortcuts of the app it was made from
+- Fixed home screen labels being off-centre under their icons in landscape
 
 ## [1.10.0] - 2026-02-14
 ### Added

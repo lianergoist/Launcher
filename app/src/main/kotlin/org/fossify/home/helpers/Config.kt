@@ -1,6 +1,7 @@
 package org.fossify.home.helpers
 
 import android.content.Context
+import androidx.core.content.edit
 import org.fossify.commons.helpers.BaseConfig
 import org.fossify.home.R
 
@@ -20,6 +21,38 @@ class Config(context: Context) : BaseConfig(context) {
     var homeRowCount: Int
         get() = prefs.getInt(HOME_ROW_COUNT, ROW_COUNT)
         set(homeRowCount) = prefs.edit().putInt(HOME_ROW_COUNT, homeRowCount).apply()
+
+    // until either orientation is changed, landscape has as many rows and columns as portrait,
+    // so updating hides nothing
+    var landscapeHomeRowCount: Int
+        get() = prefs.getInt(LANDSCAPE_HOME_ROW_COUNT, homeRowCount)
+        set(count) = prefs.edit { putInt(LANDSCAPE_HOME_ROW_COUNT, count) }
+
+    var landscapeHomeColumnCount: Int
+        get() = prefs.getInt(LANDSCAPE_HOME_COLUMN_COUNT, homeColumnCount)
+        set(count) = prefs.edit { putInt(LANDSCAPE_HOME_COLUMN_COUNT, count) }
+
+    /** Stores the counts landscape has now, so that a change to portrait no longer carries over to it. */
+    fun keepLandscapeGrid() {
+        val rows = landscapeHomeRowCount
+        val columns = landscapeHomeColumnCount
+        prefs.edit {
+            putInt(LANDSCAPE_HOME_ROW_COUNT, rows)
+            putInt(LANDSCAPE_HOME_COLUMN_COUNT, columns)
+        }
+    }
+
+    /** The rows and columns of the home screen in portrait, or in landscape. */
+    fun homeGrid(landscape: Boolean) = if (landscape) {
+        GridProfile(rows = landscapeHomeRowCount, columns = landscapeHomeColumnCount)
+    } else {
+        GridProfile(rows = homeRowCount, columns = homeColumnCount)
+    }
+
+    /** Off: the home screen stays in portrait, as launchers do on phones. On: it follows the system's auto-rotate. */
+    var allowRotation: Boolean
+        get() = prefs.getBoolean(ALLOW_ROTATION, false)
+        set(allowRotation) = prefs.edit { putBoolean(ALLOW_ROTATION, allowRotation) }
 
     var drawerColumnCount: Int
         get() = prefs.getInt(DRAWER_COLUMN_COUNT, context.resources.getInteger(R.integer.portrait_column_count))

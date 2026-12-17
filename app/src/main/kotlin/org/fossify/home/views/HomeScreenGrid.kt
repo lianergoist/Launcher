@@ -56,6 +56,7 @@ import org.fossify.home.R
 import org.fossify.home.activities.MainActivity
 import org.fossify.home.databinding.HomeScreenGridBinding
 import org.fossify.home.extensions.config
+import org.fossify.home.extensions.homeGrid
 import org.fossify.home.extensions.getDrawableForPackageName
 import org.fossify.home.extensions.getHomeIconDrawable
 import org.fossify.home.helpers.HomeSnapshot
@@ -87,8 +88,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     constructor(context: Context, attrs: AttributeSet) : this(context, attrs, 0)
 
     private lateinit var binding: HomeScreenGridBinding
-    private var columnCount = context.config.homeColumnCount
-    private var rowCount = context.config.homeRowCount
+    private var columnCount = context.homeGrid.columns
+    private var rowCount = context.homeGrid.rows
     private var pageIndicatorsYPos = 0
     private val cells = mutableMapOf<Point, Rect>()
     private var dockCellY = 0
@@ -1407,6 +1408,28 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         }
     }
 
+    /**
+     * In landscape the icons keep the size they have in portrait, with more room around them, so
+     * that they take no more of the shorter height; they are smaller only where that does not
+     * fit. The portrait grid area is taken as this one turned, which is close enough.
+     */
+    private fun portraitIconSize(): Int {
+        if (!context.isLandscape) {
+            return maxIconSize
+        }
+
+        val portrait = context.config.homeGrid(landscape = false)
+        val iconSideMargin = context.resources.getDimension(R.dimen.icon_side_margin)
+        return GridLayout.calculate(
+            width = getFakeHeight(),
+            height = getFakeWidth(),
+            columnCount = portrait.columns,
+            rowCount = portrait.rows,
+            baseIconMargin = GridLayout.baseIconMargin(iconSideMargin, portrait.columns),
+            maxIconSize = maxIconSize,
+        ).iconSize
+    }
+
     private fun fillCellSizes() {
         val layout = GridLayout.calculate(
             width = getFakeWidth(),
@@ -1414,7 +1437,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             columnCount = columnCount,
             rowCount = rowCount,
             baseIconMargin = baseIconMargin,
-            maxIconSize = maxIconSize
+            maxIconSize = min(maxIconSize, portraitIconSize())
         )
         cellWidth = layout.cellWidth
         cellHeight = layout.cellHeight
@@ -1734,7 +1757,9 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 )
 
                 if (item.id != draggedItem?.id && item.title.isNotEmpty() && context.config.showHomeAppLabels) {
-                    val textX = cell.left.toFloat() + labelSideMargin
+                    // the label may use the whole column, but is centred under the icon: a cell
+                    // that is wider than tall, e.g. in landscape, is narrowed to a square
+                    val textX = cell.centerX() - cellWidth / 2f + labelSideMargin
                     val textY = cell.top.toFloat() + iconSize + iconMargin + labelSideMargin
                     val textPaintToUse = if (item.parentId == null) {
                         textPaint
