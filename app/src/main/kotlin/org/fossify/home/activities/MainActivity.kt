@@ -87,6 +87,7 @@ import org.fossify.home.helpers.ITEM_TYPE_ICON
 import org.fossify.home.helpers.ITEM_TYPE_SHORTCUT
 import org.fossify.home.helpers.ITEM_TYPE_WIDGET
 import org.fossify.home.helpers.AppChangeMonitor
+import org.fossify.home.helpers.AppSync
 import org.fossify.home.helpers.IconCache
 import org.fossify.home.helpers.REQUEST_ALLOW_BINDING_WIDGET
 import org.fossify.home.helpers.REQUEST_CONFIGURE_WIDGET
@@ -630,21 +631,14 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         binding.allAppsFragment.root.gotLaunchers(launchers)
         binding.widgetsFragment.root.getAppWidgets()
 
-        val launcherPackages = launchers.map { it.packageName }.toSet()
-        IconCache.launchers.map { it.packageName }.filterNot { it in launcherPackages }.forEach {
-            launchersDB.deleteApp(it)
-        }
-
-        // An app can be missing from the list because it is disabled or on an unmounted SD card:
-        // its home screen items are only deleted once it is really uninstalled
-        homeScreenGridItemsDB.getAllItems()
-            .map { it.packageName }
-            .filter { it.isNotEmpty() && it !in launcherPackages }
-            .distinct()
-            .filterNot { isAppInstalled(it) }
-            .forEach { homeScreenGridItemsDB.deleteByPackageName(it) }
-
-        IconCache.launchers = launchers
+        applyAppSync(
+            AppSync.fullRefresh(
+                previous = IconCache.launchers,
+                loaded = launchers,
+                homePackages = homeScreenGridItemsDB.getAllItems().map { it.packageName },
+                isInstalled = { isAppInstalled(it) }
+            )
+        )
 
         if (!config.wasHomeScreenInit) {
             ensureBackgroundThread {
@@ -660,14 +654,13 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     override fun onPackagesChanged(packageNames: Set<String>) {
         ensureBackgroundThread {
             synchronized(appListLock) {
-                val updated = loadAppLaunchers(packageNames)
-                // a package can stop having a launcher activity; its home screen items are kept
-                (packageNames - updated.map { it.packageName }.toSet()).forEach {
-                    launchersDB.deleteApp(it)
-                }
-
-                IconCache.launchers =
-                    IconCache.launchers.filterNot { it.packageName in packageNames } + updated
+                applyAppSync(
+                    AppSync.packagesChanged(
+                        current = IconCache.launchers,
+                        changed = packageNames,
+                        reloaded = loadAppLaunchers(packageNames)
+                    )
+                )
                 onAppListChanged()
             }
         }
@@ -675,19 +668,28 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
 
     override fun onPackageRemoved(packageName: String) {
         ensureBackgroundThread {
-            if (isAppInstalled(packageName)) {
-                // e.g. removed for another reason than an uninstall: keep the home screen items
-                onPackagesChanged(setOf(packageName))
-                return@ensureBackgroundThread
-            }
-
             synchronized(appListLock) {
-                launchersDB.deleteApp(packageName)
-                homeScreenGridItemsDB.deleteByPackageName(packageName)
-                IconCache.launchers = IconCache.launchers.filterNot { it.packageName == packageName }
-                onAppListChanged()
+                val changes = AppSync.packageRemoved(
+                    current = IconCache.launchers,
+                    packageName = packageName,
+                    isInstalled = isAppInstalled(packageName)
+                )
+                if (changes == null) {
+                    // e.g. removed for another reason than an uninstall: keep the home screen items
+                    onPackagesChanged(setOf(packageName))
+                } else {
+                    applyAppSync(changes)
+                    onAppListChanged()
+                }
             }
         }
+    }
+
+    /** Writes a sync step of [AppSync] to the database and the cached app list. */
+    private fun applyAppSync(changes: AppSync.Changes) {
+        changes.removedFromDrawer.forEach { launchersDB.deleteApp(it) }
+        changes.homeItemsToDelete.forEach { homeScreenGridItemsDB.deleteByPackageName(it) }
+        IconCache.launchers = changes.launchers
     }
 
     private fun onAppListChanged() {
