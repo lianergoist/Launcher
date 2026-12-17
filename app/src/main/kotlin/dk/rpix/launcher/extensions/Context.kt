@@ -15,7 +15,6 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.drawable.Drawable
 import android.os.Build
-import android.os.Process
 import android.util.Size
 import androidx.annotation.RequiresApi
 import androidx.core.graphics.createBitmap
@@ -26,6 +25,9 @@ import org.fossify.commons.helpers.isSPlus
 import dk.rpix.launcher.R
 import dk.rpix.launcher.databases.AppsDatabase
 import dk.rpix.launcher.helpers.AppIconCache
+import dk.rpix.launcher.helpers.OWN_USER
+import dk.rpix.launcher.helpers.PackageUser
+import dk.rpix.launcher.helpers.Profiles
 import dk.rpix.launcher.helpers.Config
 import dk.rpix.launcher.interfaces.AppLaunchersDao
 import dk.rpix.launcher.interfaces.HiddenIconsDao
@@ -50,18 +52,20 @@ val Context.hiddenIconsDB: HiddenIconsDao
 val Context.roleManager: RoleManager
     get() = getSystemService(RoleManager::class.java)
 
-fun Context.getDrawableForPackageName(packageName: String): Drawable? {
+fun Context.getDrawableForPackageName(packageName: String, userSerial: Long = OWN_USER): Drawable? {
     var drawable: Drawable? = null
     try {
         // try getting the properly colored launcher icons
         val launcher = getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-        val activityList = launcher.getActivityList(packageName, Process.myUserHandle())[0]
-        drawable = activityList.getBadgedIcon(0)
+        val user = Profiles.userOf(this, userSerial)
+        if (user != null) {
+            drawable = launcher.getActivityList(packageName, user)[0].getBadgedIcon(0)
+        }
     } catch (e: Exception) {
     } catch (e: Error) {
     }
 
-    if (drawable == null) {
+    if (drawable == null && userSerial == OWN_USER) {
         drawable = try {
             packageManager.getApplicationIcon(packageName)
         } catch (ignored: Exception) {
@@ -73,11 +77,32 @@ fun Context.getDrawableForPackageName(packageName: String): Drawable? {
 }
 
 /**
- * True while the package is installed for this user, also when it is disabled or sits on an
+ * True while the package is installed for its user, also when it is disabled or sits on an
  * unmounted SD card. Only an app for which this is false is really gone, and its home screen
  * items may be deleted.
+ *
+ * An app in a work profile that is paused or locked counts as installed, because it cannot be
+ * asked about then; one in a profile that was removed does not.
  */
-fun Context.isAppInstalled(packageName: String): Boolean {
+fun Context.isAppInstalled(app: PackageUser): Boolean {
+    if (app.userSerial != OWN_USER) {
+        val user = Profiles.userOf(this, app.userSerial) ?: return false
+        if (!Profiles.isAvailable(this, user)) {
+            return true
+        }
+        return try {
+            val info = getSystemService(LauncherApps::class.java)
+                .getApplicationInfo(app.packageName, PackageManager.MATCH_UNINSTALLED_PACKAGES, user)
+            info != null && info.flags and ApplicationInfo.FLAG_INSTALLED != 0
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        } catch (_: Exception) {
+            // when in doubt, keep the home screen items
+            true
+        }
+    }
+
+    val packageName = app.packageName
     return try {
         // MATCH_UNINSTALLED_PACKAGES also finds apps on unmounted storage; FLAG_INSTALLED then
         // tells them apart from apps that were uninstalled with their data kept
@@ -91,11 +116,18 @@ fun Context.isAppInstalled(packageName: String): Boolean {
     }
 }
 
-/** True when the package has a launcher activity that can be started now. */
-fun Context.isAppAvailable(packageName: String): Boolean {
+/**
+ * True when the package has a launcher activity that can be started now. An app in a paused work
+ * profile counts as available: starting it asks the user to turn the work apps on.
+ */
+fun Context.isAppAvailable(packageName: String, userSerial: Long = OWN_USER): Boolean {
     return try {
+        val user = Profiles.userOf(this, userSerial) ?: return false
+        if (!Profiles.isAvailable(this, user)) {
+            return true
+        }
         val launcherApps = getSystemService(LauncherApps::class.java)
-        launcherApps.getActivityList(packageName, Process.myUserHandle()).isNotEmpty()
+        launcherApps.getActivityList(packageName, user).isNotEmpty()
     } catch (_: Exception) {
         false
     }
@@ -105,13 +137,13 @@ fun Context.isAppAvailable(packageName: String): Boolean {
  * The icon for an app on the home screen. An app that is disabled or on an unmounted SD card gets
  * a faded grey icon, so that it is kept, but visibly cannot be opened.
  */
-fun Context.getHomeIconDrawable(packageName: String, activityName: String): Drawable? {
+fun Context.getHomeIconDrawable(packageName: String, activityName: String, userSerial: Long = OWN_USER): Drawable? {
     val size = homeIconLoadSize
-    AppIconCache.load(this, packageName, activityName, size)?.let {
+    AppIconCache.load(this, packageName, activityName, userSerial, size)?.let {
         return it.toDrawable(resources)
     }
 
-    val icon = getDrawableForPackageName(packageName) ?: packageManager.defaultActivityIcon
+    val icon = getDrawableForPackageName(packageName, userSerial) ?: packageManager.defaultActivityIcon
     return icon.toUnavailableIcon(this, size)
 }
 

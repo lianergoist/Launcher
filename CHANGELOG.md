@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- Apps of a work profile are shown in the app drawer, with the work badge, and can be put on the home screen, started, hidden and uninstalled from the work profile only
+
 ### Changed
 - Renamed to Rpix Launcher, a fork of Fossify Launcher, with the new app ID `dk.rpix.launcher`
 - Removed the "More Fossify apps" menu item and the automatic rating and donation prompts

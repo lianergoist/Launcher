@@ -92,7 +92,7 @@ class LaunchersAdapter(
                 val identifier = launcher.getLauncherIdentifier()
                 binding.launcherIcon.tag = identifier
                 val cached = AppIconCache.getCached(
-                    activity, launcher.packageName, launcher.activityName, iconSize
+                    activity, launcher.packageName, launcher.activityName, launcher.userSerial, iconSize
                 )
                 if (cached != null) {
                     binding.launcherIcon.setImageBitmap(cached)
@@ -104,7 +104,7 @@ class LaunchersAdapter(
                         )
                     )
                     AppIconCache.loadAsync(
-                        activity, launcher.packageName, launcher.activityName, iconSize
+                        activity, launcher.packageName, launcher.activityName, launcher.userSerial, iconSize
                     ) { bitmap ->
                         // the view may have been recycled for another app meanwhile
                         if (bitmap != null && binding.launcherIcon.tag == identifier) {

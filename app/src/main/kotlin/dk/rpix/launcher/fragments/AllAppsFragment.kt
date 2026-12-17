@@ -169,7 +169,7 @@ class AllAppsFragment(
 
             if (getAdapter() == null) {
                 LaunchersAdapter(activity!!, this) {
-                    activity?.launchApp((it as AppLauncher).packageName, it.activityName)
+                    activity?.launchApp((it as AppLauncher).packageName, it.activityName, it.userSerial)
                     if (activity?.config?.closeAppDrawer == true) {
                         activity?.closeAppDrawer(delayed = true)
                     }
@@ -241,10 +241,11 @@ class AllAppsFragment(
             docked = false,
             parentId = null,
             drawable = AppIconCache.getCached(
-                context, appLauncher.packageName, appLauncher.activityName, context.homeIconLoadSize
+                context, appLauncher.packageName, appLauncher.activityName, appLauncher.userSerial, context.homeIconLoadSize
             )?.toDrawable(resources) ?: AppIconCache.getCached(
-                context, appLauncher.packageName, appLauncher.activityName, context.drawerIconLoadSize
-            )?.toDrawable(resources)
+                context, appLauncher.packageName, appLauncher.activityName, appLauncher.userSerial, context.drawerIconLoadSize
+            )?.toDrawable(resources),
+            userSerial = appLauncher.userSerial
         )
 
         activity?.showHomeIconMenu(x, y, gridItem, true)
