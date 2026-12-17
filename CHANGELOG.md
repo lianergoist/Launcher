@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Widgets of a work profile can be added to the home screen, when the work profile's admin allows them
 - The home screen can have its own number of rows and columns in landscape; until they are set it uses those of portrait. Items that do not fit in landscape are kept and show again in portrait
 - An "Allow rotation" setting, off by default, lets the home screen follow the system's auto-rotate
+- The home screen can be exported to a file and imported again, on this device or another one, under Backups in the settings: the grid, folders, widgets, pinned shortcuts and hidden icons. Apps that are not installed are left out, and restored widgets are bound again ([#94])
 
 ### Changed
 - Renamed to Rpix Launcher, a fork of Fossify Launcher, with the new app ID `dk.rpix.launcher`
@@ -160,6 +161,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#66]: https://github.com/FossifyOrg/Launcher/issues/66
 [#69]: https://github.com/FossifyOrg/Launcher/issues/69
 [#74]: https://github.com/FossifyOrg/Launcher/issues/74
+[#94]: https://github.com/FossifyOrg/Launcher/issues/94
 [#100]: https://github.com/FossifyOrg/Launcher/issues/100
 [#103]: https://github.com/FossifyOrg/Launcher/issues/103
 [#106]: https://github.com/FossifyOrg/Launcher/issues/106

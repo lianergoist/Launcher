@@ -1,5 +1,14 @@
 package dk.rpix.launcher.activities
 
+import android.net.Uri
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
+import org.fossify.commons.dialogs.ConfirmationDialog
+import dk.rpix.launcher.helpers.LayoutBackup
+import dk.rpix.launcher.helpers.LayoutBackups
+import org.fossify.commons.helpers.ensureBackgroundThread
+import org.fossify.commons.extensions.toast
+import org.fossify.commons.extensions.showErrorToast
 import android.annotation.SuppressLint
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
@@ -29,6 +38,14 @@ import kotlin.system.exitProcess
 class SettingsActivity : SimpleActivity() {
 
     private val binding by viewBinding(ActivitySettingsBinding::inflate)
+
+    private val exportLayout = registerForActivityResult(
+        ActivityResultContracts.CreateDocument(LayoutBackup.MIME_TYPE)
+    ) { uri -> if (uri != null) exportLayoutTo(uri) }
+
+    private val importLayout = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) importLayoutFrom(uri) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
@@ -54,13 +71,15 @@ class SettingsActivity : SimpleActivity() {
         setupShowHomeAppLabels()
         setupLanguage()
         setupManageHiddenIcons()
+        setupLayoutBackup()
         updateTextColors(binding.settingsHolder)
 
         arrayOf(
             binding.settingsColorCustomizationSectionLabel,
             binding.settingsGeneralSettingsLabel,
             binding.settingsDrawerSettingsLabel,
-            binding.settingsHomeScreenLabel
+            binding.settingsHomeScreenLabel,
+            binding.settingsBackupsLabel
         ).forEach {
             it.setTextColor(getProperPrimaryColor())
         }
@@ -276,11 +295,68 @@ class SettingsActivity : SimpleActivity() {
     }
 
     @SuppressLint("NewApi")
+    private fun setupLayoutBackup() {
+        binding.settingsExportLayoutHolder.setOnClickListener {
+            exportLayout.launch(LayoutBackups.suggestedFileName())
+        }
+        binding.settingsImportLayoutHolder.setOnClickListener {
+            // some file managers do not know the JSON type of a file they did not write
+            importLayout.launch(arrayOf(LayoutBackup.MIME_TYPE, "application/octet-stream", "text/plain"))
+        }
+    }
+
+    private fun exportLayoutTo(uri: Uri) {
+        ensureBackgroundThread {
+            try {
+                LayoutBackups.export(this, uri)
+                toast(org.fossify.commons.R.string.exporting_successful)
+            } catch (e: Exception) {
+                showErrorToast(e)
+            }
+        }
+    }
+
+    private fun importLayoutFrom(uri: Uri) {
+        ensureBackgroundThread {
+            val backup = try {
+                LayoutBackups.read(this, uri)
+            } catch (_: Exception) {
+                toast(org.fossify.commons.R.string.importing_failed)
+                return@ensureBackgroundThread
+            }
+
+            runOnUiThread {
+                ConfirmationDialog(
+                    activity = this,
+                    messageId = R.string.import_layout_confirmation,
+                    positive = R.string.import_layout_replace,
+                    negative = org.fossify.commons.R.string.cancel
+                ) {
+                    ensureBackgroundThread {
+                        try {
+                            val skipped = LayoutBackups.restore(this, backup)
+                            if (skipped == 0) {
+                                toast(org.fossify.commons.R.string.importing_successful)
+                            } else {
+                                toast(resources.getQuantityString(R.plurals.import_layout_skipped, skipped, skipped))
+                            }
+                            runOnUiThread { setupGridCounts() }
+                        } catch (e: Exception) {
+                            showErrorToast(e)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun setupLanguage() {
         binding.settingsLanguage.text = Locale.getDefault().displayLanguage
         binding.settingsLanguageHolder.beVisibleIf(isTiramisuPlus())
         binding.settingsLanguageHolder.setOnClickListener {
-            launchChangeAppLanguageIntent()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                launchChangeAppLanguageIntent()
+            }
         }
     }
 

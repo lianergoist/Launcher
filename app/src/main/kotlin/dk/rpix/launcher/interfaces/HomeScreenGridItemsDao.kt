@@ -39,6 +39,16 @@ interface HomeScreenGridItemsDao {
     @Query("DELETE FROM home_screen_grid_items WHERE id = :id")
     fun deleteItemById(id: Long)
 
+    @Query("DELETE FROM home_screen_grid_items")
+    fun deleteAll()
+
+    /** The whole home screen at once, e.g. from a backup (LayoutBackup). */
+    @Transaction
+    fun replaceAll(items: List<HomeScreenGridItem>) {
+        deleteAll()
+        insertAll(items)
+    }
+
     @Query("DELETE FROM home_screen_grid_items WHERE parent_id = :id")
     fun deleteItemsWithParentId(id: Long)
 
