@@ -24,4 +24,10 @@
         https://github.com/FossifyOrg/Commons/tree/master/commons/src/main/res
     -->
     <string name="app_not_available">This app isn\'t available right now</string>
+    <!-- Grid per orientation -->
+    <string name="portrait_row_count">Number of rows in portrait</string>
+    <string name="portrait_column_count">Number of columns in portrait</string>
+    <string name="landscape_row_count">Number of rows in landscape</string>
+    <string name="landscape_column_count">Number of columns in landscape</string>
+    <string name="allow_rotation">Allow rotation</string>
 </resources>

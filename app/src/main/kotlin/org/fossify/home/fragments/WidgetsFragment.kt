@@ -22,6 +22,7 @@ import org.fossify.home.activities.MainActivity
 import org.fossify.home.adapters.WidgetsAdapter
 import org.fossify.home.databinding.WidgetsFragmentBinding
 import org.fossify.home.extensions.config
+import org.fossify.home.extensions.homeGrid
 import org.fossify.home.extensions.getInitialCellSize
 import org.fossify.home.extensions.setupDrawerBackground
 import org.fossify.home.helpers.ITEM_TYPE_SHORTCUT
@@ -291,7 +292,8 @@ class WidgetsFragment(context: Context, attributeSet: AttributeSet) :
     }
 
     override fun onWidgetLongPressed(appWidget: AppWidget) {
-        if (appWidget.heightCells > context.config.homeRowCount - 1 || appWidget.widthCells > context.config.homeColumnCount) {
+        val grid = context.homeGrid
+        if (appWidget.heightCells > grid.rows - 1 || appWidget.widthCells > grid.columns) {
             context.showErrorToast(context.getString(R.string.widget_too_big))
             return
         }

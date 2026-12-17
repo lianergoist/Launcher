@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- The rows and columns of the home screen can be set separately for portrait and landscape. Landscape starts with the counts of portrait, and items that do not fit in landscape are kept and show again in portrait
+- An "Allow rotation" setting, off by default, lets the home screen follow the system's auto-rotate. Large screens with Android 16 may rotate the home screen anyway, so there the landscape counts are always shown
+
 ### Changed
 - The app list is now updated when apps are installed, updated or uninstalled, instead of being rebuilt every time you return to the home screen ([#229], [#449])
 - App icons are loaded at the size they are shown and kept in a memory cache with a fixed limit, instead of keeping a full-size copy of every icon ([#229], [#449])
@@ -25,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removing the last app from a folder no longer leaves an empty folder without an icon, and a folder with one app left turns back into that app
 - Uninstalling the app a folder was made from no longer deletes the folder and the apps in it
 - A folder's menu no longer shows the shortcuts of the app it was made from
+- Fixed home screen labels being off-centre under their icons in landscape
 
 ## [1.10.0] - 2026-02-14
 ### Added

@@ -11,6 +11,7 @@ import android.widget.RelativeLayout
 import kotlinx.collections.immutable.toImmutableList
 import org.fossify.home.R
 import org.fossify.home.extensions.config
+import org.fossify.home.extensions.homeGrid
 import org.fossify.home.extensions.getCellCount
 import org.fossify.home.helpers.MAX_CLICK_DURATION
 import org.fossify.home.models.HomeScreenGridItem
@@ -76,8 +77,8 @@ class MyAppWidgetResizeFrame(context: Context, attrs: AttributeSet, defStyle: In
             it.provider.className == gridItem.className
         } ?: return
 
-        minResizeWidthCells = Math.min(context.config.homeColumnCount, context.getCellCount(providerInfo.minResizeWidth))
-        minResizeHeightCells = Math.min(context.config.homeRowCount, context.getCellCount(providerInfo.minResizeHeight))
+        minResizeWidthCells = Math.min(context.homeGrid.columns, context.getCellCount(providerInfo.minResizeWidth))
+        minResizeHeightCells = Math.min(context.homeGrid.rows, context.getCellCount(providerInfo.minResizeHeight))
         redrawFrame()
 
         occupiedCells.clear()
@@ -228,7 +229,7 @@ class MyAppWidgetResizeFrame(context: Context, attrs: AttributeSet, defStyle: In
                             }
                         }
 
-                        if (wantedBottomCellY == context.config.homeRowCount - 1) {
+                        if (wantedBottomCellY == context.homeGrid.rows - 1) {
                             areAllCellsFree = false
                         }
 
@@ -330,7 +331,7 @@ class MyAppWidgetResizeFrame(context: Context, attrs: AttributeSet, defStyle: In
                                 }
                             }
 
-                            if (wantedBottomCellY == context.config.homeRowCount - 1) {
+                            if (wantedBottomCellY == context.homeGrid.rows - 1) {
                                 areAllCellsFree = false
                             }
 

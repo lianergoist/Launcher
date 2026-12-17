@@ -25,7 +25,9 @@ import org.fossify.commons.helpers.isQPlus
 import org.fossify.commons.helpers.isSPlus
 import org.fossify.home.R
 import org.fossify.home.databases.AppsDatabase
+import android.content.res.Configuration
 import org.fossify.home.helpers.AppIconCache
+import org.fossify.home.helpers.GridProfile
 import org.fossify.home.helpers.Config
 import org.fossify.home.interfaces.AppLaunchersDao
 import org.fossify.home.interfaces.HiddenIconsDao
@@ -34,6 +36,24 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 val Context.config: Config get() = Config.newInstance(applicationContext)
+
+val Context.isLandscape: Boolean
+    get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+/**
+ * Whether the system may ignore the app's orientation lock: Android 16 can do so on large screens
+ * (smallest width 600dp and up) for apps that target it, so the home screen may turn to landscape
+ * even while rotation is not allowed. Some systems still keep the lock while auto-rotate is off.
+ */
+val Context.ignoresOrientationLock: Boolean
+    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+        applicationInfo.targetSdkVersion >= Build.VERSION_CODES.BAKLAVA &&
+        resources.configuration.smallestScreenWidthDp >= LARGE_SCREEN_MIN_WIDTH_DP
+
+private const val LARGE_SCREEN_MIN_WIDTH_DP = 600
+
+/** The rows and columns of the home screen in the current orientation. */
+val Context.homeGrid: GridProfile get() = config.homeGrid(isLandscape)
 
 val Context.launchersDB: AppLaunchersDao
     get() = AppsDatabase.getInstance(applicationContext).AppLaunchersDao()
