@@ -62,6 +62,7 @@ import org.fossify.home.extensions.getDrawableForPackageName
 import org.fossify.home.extensions.getHomeIconDrawable
 import org.fossify.home.extensions.homeScreenGridItemsDB
 import org.fossify.home.helpers.ITEM_TYPE_FOLDER
+import org.fossify.home.helpers.GridLayout
 import org.fossify.home.helpers.ITEM_TYPE_ICON
 import org.fossify.home.helpers.ITEM_TYPE_SHORTCUT
 import org.fossify.home.helpers.ITEM_TYPE_WIDGET
@@ -90,7 +91,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     var cellHeight = 0
 
     private var baseIconMargin =
-        (context.resources.getDimension(R.dimen.icon_side_margin) * 5 / columnCount).toInt()
+        GridLayout.baseIconMargin(context.resources.getDimension(R.dimen.icon_side_margin), columnCount)
 
     // derived from baseIconMargin in fillCellSizes(), grows when the icon size is capped
     private var iconMargin = baseIconMargin
@@ -307,7 +308,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             cells.clear()
             gridCenters.clear()
             baseIconMargin =
-                (context.resources.getDimension(R.dimen.icon_side_margin) * 5 / columnCount).toInt()
+                GridLayout.baseIconMargin(context.resources.getDimension(R.dimen.icon_side_margin), columnCount)
             isFirstDraw = true
             widgetViews.forEach { removeView(it) }
             widgetViews.clear()
@@ -1572,37 +1573,24 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     }
 
     private fun fillCellSizes() {
-        cellWidth = getFakeWidth() / columnCount
-        cellHeight = getFakeHeight() / rowCount
-        val extraXMargin = if (cellWidth > cellHeight) {
-            (cellWidth - cellHeight) / 2
-        } else {
-            0
-        }
-        val extraYMargin = if (cellHeight > cellWidth) {
-            (cellHeight - cellWidth) / 2
-        } else {
-            0
-        }
-        val cellSize = min(cellWidth, cellHeight)
-        iconSize = min(cellSize - 2 * baseIconMargin, maxIconSize)
-        iconMargin = (cellSize - iconSize) / 2
-        pageIndicatorsYPos = (rowCount - 1) * cellHeight + extraYMargin
-        for (i in 0 until columnCount) {
-            for (j in 0 until rowCount) {
-                val yMarginToAdd = if (j == rowCount - 1) 0 else extraYMargin
-                val rect = Rect(
-                    i * cellWidth + extraXMargin,
-                    j * cellHeight + yMarginToAdd,
-                    (i + 1) * cellWidth - extraXMargin,
-                    (j + 1) * cellHeight - yMarginToAdd,
-                )
-                cells[Point(i, j)] = rect
-                gridCenters.add(Point(rect.centerX(), rect.centerY()))
-                if (j == rowCount - 1) {
-                    dockCellY = j * cellHeight
-                }
-            }
+        val layout = GridLayout.calculate(
+            width = getFakeWidth(),
+            height = getFakeHeight(),
+            columnCount = columnCount,
+            rowCount = rowCount,
+            baseIconMargin = baseIconMargin,
+            maxIconSize = maxIconSize
+        )
+        cellWidth = layout.cellWidth
+        cellHeight = layout.cellHeight
+        iconSize = layout.iconSize
+        iconMargin = layout.iconMargin
+        pageIndicatorsYPos = layout.pageIndicatorsYPos
+        dockCellY = layout.dockCellY
+        layout.cells.forEach { (position, cell) ->
+            cells[Point(position.first, position.second)] =
+                Rect(cell.left, cell.top, cell.right, cell.bottom)
+            gridCenters.add(Point(cell.centerX, cell.centerY))
         }
     }
 
