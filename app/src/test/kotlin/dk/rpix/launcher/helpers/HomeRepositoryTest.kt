@@ -47,7 +47,7 @@ class HomeRepositoryTest {
     @Test
     fun writesReachTheDatabaseInTheOrderTheyWereAskedFor() {
         repository.updatePosition(item(7))
-        repository.write { shiftFolderItems(3, 1, -1, 7) }
+        repository.write { updateFolderPlace(3, 1) }
         repository.write { shiftPage(2, -1) }
         assertEquals(emptyList<String>(), calls)
 
@@ -56,7 +56,7 @@ class HomeRepositoryTest {
         assertEquals(
             listOf(
                 "updateItemPosition(1, 2, 1, 2, 0, false, null, 7)",
-                "shiftFolderItems(3, 1, -1, 7)",
+                "updateFolderPlace(3, 1)",
                 "shiftPage(2, -1)",
                 "getAllItems()",
             ),
@@ -94,7 +94,7 @@ class HomeRepositoryTest {
         calls.clear()
 
         repository.updatePosition(item(7))
-        repository.write { shiftFolderItems(3, 1, -1, 7) }
+        repository.write { updateFolderPlace(3, 1) }
         repository.write { deleteById(9) }
         worker.runAll()
 

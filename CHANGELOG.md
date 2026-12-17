@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed apps being added to a folder on another home screen page ([#103])
 - Fixed home screen layout not updating after rotation on tablets
 - Fixed oversized home screen icons on large screens
+- Removing the last app from a folder no longer leaves an empty folder without an icon, and a folder with one app left turns back into that app
+- Uninstalling the app a folder was made from no longer deletes the folder and the apps in it
+- A folder's menu no longer shows the shortcuts of the app it was made from
 
 ## [1.10.0] - 2026-02-14
 ### Added
