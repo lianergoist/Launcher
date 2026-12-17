@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.android)
     alias(libs.plugins.ksp)
     alias(libs.plugins.detekt)
+    alias(libs.plugins.kotlinSerialization)
 }
 
 val keystorePropertiesFile: File = rootProject.file("keystore.properties")
@@ -146,6 +147,7 @@ dependencies {
     implementation(libs.fossify.commons)
 
     implementation(libs.bundles.room)
+    implementation(libs.kotlinx.serialization.json)
     ksp(libs.androidx.room.compiler)
     detektPlugins(libs.compose.detekt)
 

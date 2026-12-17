@@ -30,4 +30,13 @@
     <string name="landscape_row_count">Number of rows in landscape</string>
     <string name="landscape_column_count">Number of columns in landscape</string>
     <string name="allow_rotation">Allow rotation</string>
+    <!-- Layout backup -->
+    <string name="export_layout">Export home screen</string>
+    <string name="import_layout">Import home screen</string>
+    <string name="import_layout_confirmation">This replaces your home screen, its folders and widgets, and your hidden icons with those of the backup. Apps that are not installed are left out, and widgets may ask for permission again.</string>
+    <string name="import_layout_replace">Replace</string>
+    <plurals name="import_layout_skipped">
+        <item quantity="one">Imported; %d item was left out</item>
+        <item quantity="other">Imported; %d items were left out</item>
+    </plurals>
 </resources>

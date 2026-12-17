@@ -154,6 +154,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#66]: https://github.com/FossifyOrg/Launcher/issues/66
 [#69]: https://github.com/FossifyOrg/Launcher/issues/69
 [#74]: https://github.com/FossifyOrg/Launcher/issues/74
+[#94]: https://github.com/FossifyOrg/Launcher/issues/94
 [#100]: https://github.com/FossifyOrg/Launcher/issues/100
 [#103]: https://github.com/FossifyOrg/Launcher/issues/103
 [#106]: https://github.com/FossifyOrg/Launcher/issues/106

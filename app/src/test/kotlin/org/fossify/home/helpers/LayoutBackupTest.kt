@@ -1,0 +1,139 @@
+package org.fossify.home.helpers
+
+import org.fossify.home.models.HiddenIcon
+import org.fossify.home.models.HomeScreenGridItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LayoutBackupTest {
+    private val grid = LayoutBackup.Grid(rows = 6, columns = 5)
+
+    private fun item(
+        id: Long,
+        type: Int = ITEM_TYPE_ICON,
+        pkg: String = "pkg.$id",
+        left: Int = 0,
+        top: Int = 0,
+        parentId: Long? = null,
+        userSerial: Long = OWN_USER,
+        widgetId: Int = -1,
+    ) = HomeScreenGridItem(
+        id = id, left = left, top = top, right = left, bottom = top, page = 0,
+        packageName = pkg, activityName = "Main", title = "App $id", type = type,
+        className = if (type == ITEM_TYPE_WIDGET) "$pkg.Widget" else "", widgetId = widgetId,
+        shortcutId = "", parentId = parentId, userSerial = userSerial
+    )
+
+    private fun backupOf(vararg items: HomeScreenGridItem, hidden: List<HiddenIcon> = emptyList()) =
+        LayoutBackup.of(grid, items.toList(), hidden) { "png" }
+
+    private fun LayoutBackup.restoreAll(workSerial: Long? = null, notInstalled: Set<String> = emptySet()) =
+        restore(workSerial, isInstalled = { it.packageName !in notInstalled }, decodeIcon = { null })
+
+    @Test
+    fun aBackupReadsBackTheSame() {
+        val backup = backupOf(item(1), item(2, type = ITEM_TYPE_FOLDER, pkg = ""), item(3, parentId = 2))
+        assertEquals(backup, LayoutBackup.fromJson(backup.toJson()))
+    }
+
+    @Test
+    fun aRestoredLayoutKeepsPositionsAndFolders() {
+        val restored = backupOf(
+            item(1, left = 2, top = 3),
+            item(2, type = ITEM_TYPE_FOLDER, pkg = "", left = 1),
+            item(3, parentId = 2, left = 0),
+            item(4, parentId = 2, left = 1),
+        ).restoreAll()
+
+        assertEquals(0, restored.skipped)
+        assertEquals(listOf(1L, 2L, 3L, 4L), restored.items.map { it.id })
+        assertEquals(2 to 3, restored.items[0].left to restored.items[0].top)
+        assertEquals(listOf(2L, 2L), restored.items.filter { it.parentId != null }.map { it.parentId })
+    }
+
+    @Test
+    fun aWidgetIsRestoredWithoutItsIdSoItIsBoundAgain() {
+        val restored = backupOf(item(1, type = ITEM_TYPE_WIDGET, widgetId = 42)).restoreAll()
+        assertEquals(-1, restored.items.single().widgetId)
+        assertEquals("pkg.1.Widget", restored.items.single().className)
+    }
+
+    @Test
+    fun appsThatAreNotInstalledAreLeftOut() {
+        val restored = backupOf(item(1), item(2)).restoreAll(notInstalled = setOf("pkg.2"))
+        assertEquals(listOf(1L), restored.items.map { it.id })
+        assertEquals(1, restored.skipped)
+    }
+
+    @Test
+    fun aFolderLeftWithOneAppIsDissolvedIntoItsPlace() {
+        val restored = backupOf(
+            item(2, type = ITEM_TYPE_FOLDER, pkg = "", left = 3, top = 1),
+            item(3, parentId = 2, left = 0),
+            item(4, parentId = 2, left = 1),
+        ).restoreAll(notInstalled = setOf("pkg.3"))
+
+        val app = restored.items.single()
+        assertEquals(4L, app.id)
+        assertNull(app.parentId)
+        assertEquals(3 to 1, app.left to app.top)
+    }
+
+    @Test
+    fun aFolderThatLostAppsClosesTheGap() {
+        val restored = backupOf(
+            item(2, type = ITEM_TYPE_FOLDER, pkg = ""),
+            item(3, parentId = 2, left = 0),
+            item(4, parentId = 2, left = 1),
+            item(5, parentId = 2, left = 2),
+        ).restoreAll(notInstalled = setOf("pkg.3"))
+
+        val places = restored.items.filter { it.parentId == 2L }.associate { it.id to it.left }
+        assertEquals(mapOf(4L to 0, 5L to 1), places)
+    }
+
+    @Test
+    fun workProfileItemsGoToTheWorkProfileHereOrAreLeftOut() {
+        val backup = backupOf(item(1), item(2, userSerial = 10))
+        assertTrue(backup.items.single { it.id == 2L }.work)
+
+        assertEquals(listOf(OWN_USER, 17L), backup.restoreAll(workSerial = 17).items.map { it.userSerial })
+
+        val withoutProfile = backup.restoreAll(workSerial = null)
+        assertEquals(listOf(1L), withoutProfile.items.map { it.id })
+        assertEquals(1, withoutProfile.skipped)
+    }
+
+    @Test
+    fun aShortcutWhoseIconCannotBeMadeIsLeftOut() {
+        val restored = backupOf(item(1, type = ITEM_TYPE_SHORTCUT)).restoreAll()
+        assertTrue(restored.items.isEmpty())
+    }
+
+    @Test
+    fun hiddenIconsAreRestored() {
+        val hidden = listOf(HiddenIcon(7, "pkg.h", "Main", "Hidden", null, OWN_USER))
+        val restored = backupOf(item(1), hidden = hidden).restoreAll()
+        assertEquals(listOf("pkg.h/Main"), restored.hiddenIcons.map { it.getIconIdentifier() })
+    }
+
+    @Test
+    fun theFormatIsAlwaysWritten() {
+        assertTrue(backupOf(item(1)).toJson().contains("\"format\": ${LayoutBackup.FORMAT}"))
+    }
+
+    @Test
+    fun aNewerFormatIsRefused() {
+        val newer = LayoutBackup(format = LayoutBackup.FORMAT + 1, grid = grid, items = emptyList()).toJson()
+        assertThrows(IllegalArgumentException::class.java) { LayoutBackup.fromJson(newer) }
+    }
+
+    @Test
+    fun unknownFieldsOfALaterVersionAreIgnored() {
+        val text = """{"format":1,"grid":{"rows":4,"columns":4,"dock":"x"},"items":[],"theme":"dark"}"""
+        assertEquals(4, LayoutBackup.fromJson(text).grid.rows)
+    }
+}
