@@ -58,6 +58,7 @@ class HomeRepositoryTest {
                 "updateItemPosition(1, 2, 1, 2, 0, false, null, 7)",
                 "shiftFolderItems(3, 1, -1, 7)",
                 "shiftPage(2, -1)",
+                "getAllItems()",
             ),
             calls
         )
@@ -72,7 +73,7 @@ class HomeRepositoryTest {
         item.page = 3
         worker.runAll()
 
-        assertEquals(listOf("updateItemPosition(1, 2, 1, 2, 0, false, null, 7)"), calls)
+        assertEquals("updateItemPosition(1, 2, 1, 2, 0, false, null, 7)", calls.first())
     }
 
     @Test
@@ -84,30 +85,78 @@ class HomeRepositoryTest {
     }
 
     @Test
-    fun aReadRunsAfterTheWritesBeforeItAndAnswersOnTheUiThread() {
-        var answer: List<HomeScreenGridItem>? = null
-        repository.write { deleteById(7) }
-        repository.read({ getAllItems() }) { answer = it }
-
+    fun aGestureIsPublishedOnceAfterAllItsWritesOnTheUiThread() {
+        val published = mutableListOf<HomeSnapshot>()
+        repository.observe { published += it }
         worker.runAll()
-        assertEquals(listOf("deleteById(7)", "getAllItems()"), calls)
-        assertEquals("the answer waits for the UI thread", null, answer)
+        mainThread.runAll()
+        published.clear()
+        calls.clear()
+
+        repository.updatePosition(item(7))
+        repository.write { shiftFolderItems(3, 1, -1, 7) }
+        repository.write { deleteById(9) }
+        worker.runAll()
+
+        assertEquals("the snapshot is read once, after the last write", 1, calls.count { it == "getAllItems()" })
+        assertEquals("getAllItems()", calls.last())
+        assertEquals("it waits for the UI thread", 0, published.size)
 
         mainThread.runAll()
-        assertEquals(emptyList<HomeScreenGridItem>(), answer)
+        assertEquals(1, published.size)
+        assertEquals(published.single(), repository.snapshot)
     }
 
     @Test
-    fun anInsertGivesTheItemItsIdOnTheUiThread() {
-        val item = item(null)
-        var inserted: HomeScreenGridItem? = null
-        repository.insert(item) { inserted = it }
+    fun aSnapshotThatArrivesWhileMoreWritesAreQueuedSaysSo() {
+        val busyAtArrival = mutableListOf<Boolean>()
+        repository.observe { busyAtArrival += repository.isBusy }
 
+        worker.runAll()
+        // the first snapshot is read, then another write is queued before it reaches the UI thread
+        repository.write { deleteById(7) }
+        mainThread.runAll()
+        worker.runAll()
+        mainThread.runAll()
+
+        assertEquals(listOf(true, false), busyAtArrival)
+    }
+
+    @Test
+    fun observingGivesTheCurrentSnapshotAtOnceAndCanBeStopped() {
+        var first = 0
+        repository.observe { first++ }
+        worker.runAll()
+        mainThread.runAll()
+        assertEquals("the first observer loads the first snapshot", 1, first)
+
+        var second = 0
+        val stop = repository.observe { second++ }
+        assertEquals("a later observer gets the current one at once", 1, second)
+
+        stop()
+        repository.reload()
+        worker.runAll()
+        mainThread.runAll()
+        assertEquals(2, first)
+        assertEquals(1, second)
+    }
+
+    @Test
+    fun anInsertGivesTheItemItsIdOnTheUiThreadBeforeTheSnapshot() {
+        val events = mutableListOf<String>()
+        repository.observe { events += "snapshot" }
+        worker.runAll()
+        mainThread.runAll()
+        events.clear()
+
+        val item = item(null)
+        repository.insert(item) { events += "inserted ${it.id}" }
         worker.runAll()
         assertEquals(null, item.id)
         mainThread.runAll()
 
         assertEquals(42L, item.id)
-        assertEquals(item, inserted)
+        assertEquals(listOf("inserted 42", "snapshot"), events)
     }
 }
