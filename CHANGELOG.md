@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed home screen layout not updating after rotation on tablets
 - Fixed oversized home screen icons on large screens
 - microG can be launched from the app drawer again ([#114])
+- Fixed home screen icons disappearing with few columns and many rows, e.g. 2 × 10 in landscape on tablets and foldables
 
 ## [1.10.0] - 2026-02-14
 ### Added

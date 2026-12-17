@@ -18,6 +18,7 @@ data class GridCell(val left: Int, val top: Int, val right: Int, val bottom: Int
  * Pure Kotlin without Android types, so that it can be unit tested for any screen size and
  * any row and column count.
  */
+@Suppress("LongParameterList")
 class GridLayout private constructor(
     val columnCount: Int,
     val rowCount: Int,
@@ -34,13 +35,21 @@ class GridLayout private constructor(
     fun cell(column: Int, row: Int) = cells[column to row]
 
     companion object {
+        /** The largest share of a cell that the margin on each side of an icon may take. */
+        const val MAX_ICON_MARGIN_PERCENT = 15
+
+        private const val PERCENT = 100
+
+        /** The base icon margin is this many times the icon side margin, divided by the column count. */
+        private const val BASE_ICON_MARGIN_FACTOR = 5
+
         /**
          * Lays out a grid of [columnCount] × [rowCount] cells in an area of [width] × [height]
          * pixels, the screen minus the system bars and side margins.
          *
          * Cells that are wider than tall, or taller than wide, get extra margins so that their
          * content stays square. The icon fills the square minus [baseIconMargin] on each side,
-         * but is never larger than [maxIconSize].
+         * at most [MAX_ICON_MARGIN_PERCENT] % of the cell, and is never larger than [maxIconSize].
          */
         fun calculate(
             width: Int,
@@ -57,7 +66,11 @@ class GridLayout private constructor(
             val extraXMargin = if (cellWidth > cellHeight) (cellWidth - cellHeight) / 2 else 0
             val extraYMargin = if (cellHeight > cellWidth) (cellHeight - cellWidth) / 2 else 0
             val cellSize = min(cellWidth, cellHeight)
-            val iconSize = min(cellSize - 2 * baseIconMargin, maxIconSize)
+            // The base margin only depends on the column count, so with few columns and many
+            // rows (e.g. 2 × 10 in landscape) it was larger than the cell, and the icons got a
+            // negative size and disappeared
+            val cappedIconMargin = min(baseIconMargin, cellSize * MAX_ICON_MARGIN_PERCENT / PERCENT)
+            val iconSize = min(cellSize - 2 * cappedIconMargin, maxIconSize)
             val iconMargin = (cellSize - iconSize) / 2
             val pageIndicatorsYPos = (rowCount - 1) * cellHeight + extraYMargin
             val dockCellY = (rowCount - 1) * cellHeight
@@ -91,6 +104,6 @@ class GridLayout private constructor(
 
         /** The margin around an icon before it is capped: smaller when there are more columns. */
         fun baseIconMargin(iconSideMarginPx: Float, columnCount: Int) =
-            (iconSideMarginPx * 5 / columnCount).toInt()
+            (iconSideMarginPx * BASE_ICON_MARGIN_FACTOR / columnCount).toInt()
     }
 }

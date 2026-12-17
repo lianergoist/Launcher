@@ -36,14 +36,13 @@ class GridLayoutTest {
     /** Runs [check] for every screen and grid size and reports all failures together. */
     private fun forEveryGrid(check: (Screen, GridLayout, MutableList<String>) -> Unit) {
         val failures = mutableListOf<String>()
-        for (screen in screens) {
-            for (columns in counts) {
-                for (rows in counts) {
-                    val problems = mutableListOf<String>()
-                    check(screen, screen.layout(columns, rows), problems)
-                    problems.forEach { failures += "${screen.name}, $columns×$rows: $it" }
-                }
-            }
+        val grids = screens.flatMap { screen ->
+            counts.flatMap { columns -> counts.map { rows -> Triple(screen, columns, rows) } }
+        }
+        for ((screen, columns, rows) in grids) {
+            val problems = mutableListOf<String>()
+            check(screen, screen.layout(columns, rows), problems)
+            problems.forEach { failures += "${screen.name}, $columns×$rows: $it" }
         }
         assertTrue(failures.take(20).joinToString("\n"), failures.isEmpty())
     }
@@ -58,9 +57,7 @@ class GridLayoutTest {
     @Test
     fun noCellIsOutsideTheGridArea() = forEveryGrid { screen, layout, problems ->
         layout.cells.forEach { (position, cell) ->
-            if (cell.left < 0 || cell.top < 0 ||
-                cell.right > screen.gridWidth() || cell.bottom > screen.gridHeight()
-            ) {
+            if (!cell.isInside(GridCell(0, 0, screen.gridWidth(), screen.gridHeight()))) {
                 problems += "cell $position $cell is outside ${screen.gridWidth()}×${screen.gridHeight()}"
             }
             if (cell.width <= 0 || cell.height <= 0) {
@@ -76,7 +73,7 @@ class GridLayoutTest {
             for (j in i + 1 until cells.size) {
                 val a = cells[i].value
                 val b = cells[j].value
-                if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
+                if (a.overlaps(b)) {
                     problems += "cells ${cells[i].key} and ${cells[j].key} overlap"
                 }
             }
@@ -86,6 +83,44 @@ class GridLayoutTest {
     @Test
     fun iconsAreAtMost72dp() = forEveryGrid { screen, layout, problems ->
         if (layout.iconSize > screen.maxIconSize()) problems += "icon size ${layout.iconSize}"
+    }
+
+    @Test
+    fun iconsAreVisibleAndFillMostOfTheCell() = forEveryGrid { screen, layout, problems ->
+        // at least 70 % of the cell, as the margin is at most 15 % on each side, unless the
+        // icon has reached its maximum size
+        val cellSize = minOf(layout.cellWidth, layout.cellHeight)
+        if (layout.iconSize <= 0) {
+            problems += "icon size ${layout.iconSize}"
+        } else if (layout.iconSize < screen.maxIconSize() && layout.iconSize < cellSize * 70 / 100) {
+            problems += "icon size ${layout.iconSize} in a cell of $cellSize"
+        }
+    }
+
+    @Test
+    fun fewColumnsAndManyRowsInLandscapeStillShowIcons() {
+        // 2 columns and 10 rows on a phone in landscape gave a negative icon size
+        val layout = GridLayout.calculate(
+            width = 2255, height = 889, columnCount = 2, rowCount = 10,
+            baseIconMargin = GridLayout.baseIconMargin(26.25f, 2), maxIconSize = 189
+        )
+        assertEquals(88, layout.cellHeight)
+        // the margin is capped at 15 % of the 88 px cell
+        assertEquals(62, layout.iconSize)
+        assertEquals(13, layout.iconMargin)
+    }
+
+    @Test
+    fun theUsualGridsKeepTheirIconSize() {
+        // the cap must not change grids where the base margin already fits, e.g. a phone in
+        // portrait with 4 to 6 columns: the icon is the cell minus twice the base margin
+        val phone = screens.first()
+        for (columns in 4..6) {
+            val layout = phone.layout(columns, 6)
+            val cellSize = minOf(layout.cellWidth, layout.cellHeight)
+            val base = GridLayout.baseIconMargin(10 * phone.density, columns)
+            assertEquals("$columns columns", minOf(cellSize - 2 * base, phone.maxIconSize()), layout.iconSize)
+        }
     }
 
     @Test
@@ -99,9 +134,8 @@ class GridLayoutTest {
             } else {
                 cell.top + layout.iconMargin
             }
-            if (iconLeft < cell.left || iconLeft + layout.iconSize > cell.right ||
-                iconTop < cell.top || iconTop + layout.iconSize > cell.bottom
-            ) {
+            val icon = GridCell(iconLeft, iconTop, iconLeft + layout.iconSize, iconTop + layout.iconSize)
+            if (!icon.isInside(cell)) {
                 problems += "the icon does not fit in cell $position $cell"
             }
         }
@@ -159,4 +193,10 @@ class GridLayoutTest {
         assertEquals(50, GridLayout.baseIconMargin(50f, 5))
         assertEquals(25, GridLayout.baseIconMargin(50f, 10))
     }
+
+    private fun GridCell.isInside(area: GridCell) =
+        left >= area.left && top >= area.top && right <= area.right && bottom <= area.bottom
+
+    private fun GridCell.overlaps(other: GridCell) =
+        left < other.right && other.left < right && top < other.bottom && other.top < bottom
 }
