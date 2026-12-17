@@ -82,6 +82,12 @@ class LaunchersAdapter(
     }
 
     @SuppressLint("NotifyDataSetChanged")
+    fun iconsChanged() {
+        // every icon differs, and the rows are equal otherwise, so a diff would not rebind them
+        notifyDataSetChanged()
+    }
+
+    @SuppressLint("NotifyDataSetChanged")
     fun updateTextColor(newTextColor: Int) {
         if (newTextColor != textColor) {
             textColor = newTextColor

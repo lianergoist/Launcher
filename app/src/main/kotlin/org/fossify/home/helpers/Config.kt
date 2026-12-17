@@ -64,6 +64,11 @@ class Config(context: Context) : BaseConfig(context) {
         get() = prefs.getBoolean(ALLOW_ROTATION, false)
         set(allowRotation) = prefs.edit { putBoolean(ALLOW_ROTATION, allowRotation) }
 
+    /** The package of the icon pack whose icons are shown, or empty for the system's icons. */
+    var iconPack: String
+        get() = prefs.getString(ICON_PACK, "")!!
+        set(iconPack) = prefs.edit { putString(ICON_PACK, iconPack) }
+
     var drawerColumnCount: Int
         get() = prefs.getInt(DRAWER_COLUMN_COUNT, context.resources.getInteger(R.integer.portrait_column_count))
         set(drawerColumnCount) = prefs.edit().putInt(DRAWER_COLUMN_COUNT, drawerColumnCount).apply()

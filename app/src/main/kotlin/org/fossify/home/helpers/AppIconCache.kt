@@ -3,13 +3,17 @@ package org.fossify.home.helpers
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.os.UserHandle
 import android.util.LruCache
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.graphics.drawable.toDrawable
 import java.util.concurrent.Executors
 
 /**
@@ -90,7 +94,7 @@ object AppIconCache {
         Profiles.userOf(context, userSerial)?.let { user ->
             val activities = context.getSystemService(LauncherApps::class.java).getActivityList(packageName, user)
             val info = activities.firstOrNull { it.componentName.className == activityName } ?: activities.firstOrNull()
-            info?.getBadgedIcon(0)?.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            info?.let { iconOf(context, it, user, sizePx) }
         }
     } catch (_: Exception) {
         null
@@ -110,6 +114,23 @@ object AppIconCache {
             val bitmap = load(appContext, packageName, activityName, userSerial, sizePx)
             mainHandler.post { callback(bitmap) }
         }
+    }
+
+    private fun iconOf(context: Context, info: LauncherActivityInfo, user: UserHandle, sizePx: Int): Bitmap {
+        val component = info.componentName
+        val themed = IconPacks.iconFor(context, component.packageName, component.className, sizePx) { info.getIcon(0) }
+        return when {
+            themed == null -> info.getBadgedIcon(0).toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            user == Process.myUserHandle() -> themed
+            // a pack's icon gets the badge of the work profile too
+            else -> context.packageManager.getUserBadgedIcon(themed.toDrawable(context.resources), user)
+                .toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        }
+    }
+
+    /** Forgets every icon, e.g. when another icon pack was chosen. */
+    fun clear() {
+        cache?.evictAll()
     }
 
     /** Forgets the icons of a package, e.g. after it was updated with a new icon. */

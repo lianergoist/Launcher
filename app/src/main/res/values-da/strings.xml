@@ -40,4 +40,8 @@
         <item quantity="one">Importeret; %d element blev udeladt</item>
         <item quantity="other">Importeret; %d elementer blev udeladt</item>
     </plurals>
+    <!-- Icon packs -->
+    <string name="icon_pack">Ikonpakke</string>
+    <string name="system_icons">Systemets ikoner</string>
+    <string name="no_icon_packs">Der er ingen ikonpakker installeret. Fossify Launcher kan bruge ikonpakker lavet til ADW eller Nova Launcher.</string>
 </resources>

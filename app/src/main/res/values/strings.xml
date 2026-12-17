@@ -44,4 +44,8 @@
         <item quantity="one">Imported; %d item was left out</item>
         <item quantity="other">Imported; %d items were left out</item>
     </plurals>
+    <!-- Icon packs -->
+    <string name="icon_pack">Icon pack</string>
+    <string name="system_icons">System icons</string>
+    <string name="no_icon_packs">No icon packs are installed. Fossify Launcher can use icon packs made for ADW or Nova Launcher.</string>
 </resources>

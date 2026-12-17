@@ -176,6 +176,11 @@ class AllAppsFragment(
         }
     }
 
+    /** The icons were made again, e.g. from another icon pack: every row shows them anew. */
+    fun iconsChanged() {
+        getAdapter()?.iconsChanged()
+    }
+
     private fun getAdapter() = binding.allAppsGrid.adapter as? LaunchersAdapter
 
     private fun cachedIcon(app: AppLauncher, sizePx: Int) =
