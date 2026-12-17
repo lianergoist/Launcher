@@ -31,4 +31,13 @@
     <string name="landscape_row_count">Antal rækker i landskab</string>
     <string name="landscape_column_count">Antal kolonner i landskab</string>
     <string name="allow_rotation">Tillad drejning</string>
+    <!-- Layout backup -->
+    <string name="export_layout">Eksportér hjemmeskærm</string>
+    <string name="import_layout">Importér hjemmeskærm</string>
+    <string name="import_layout_confirmation">Dette erstatter din hjemmeskærm, dens mapper og widgets samt dine skjulte ikoner med dem fra sikkerhedskopien. Apps, der ikke er installeret, udelades, og widgets kan bede om tilladelse igen.</string>
+    <string name="import_layout_replace">Erstat</string>
+    <plurals name="import_layout_skipped">
+        <item quantity="one">Importeret; %d element blev udeladt</item>
+        <item quantity="other">Importeret; %d elementer blev udeladt</item>
+    </plurals>
 </resources>

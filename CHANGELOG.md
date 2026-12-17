@@ -12,7 +12,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The rows and columns of the home screen can be set separately for portrait and landscape. Landscape starts with the counts of portrait, and items that do not fit in landscape are kept and show again in portrait
 - An "Allow rotation" setting, off by default, lets the home screen follow the system's auto-rotate. Large screens with Android 16 may rotate the home screen anyway, so there the landscape counts are always shown
 - The home screen can be exported to a file and imported again, on this device or another one, under Backups in the settings: the grid, folders, widgets, pinned shortcuts and hidden icons. Apps that are not installed are left out, and restored widgets are bound again ([#94])
-- Icon packs made for ADW or Nova Launcher can be chosen under Icon pack in the settings. Apps the pack has no icon for get its background, mask and frame, if it has them, and work apps keep their badge. Updating or uninstalling the pack is picked up at once ([#22])
 
 ### Changed
 - The app list is now updated when apps are installed, updated or uninstalled, instead of being rebuilt every time you return to the home screen ([#229], [#449])
@@ -157,6 +156,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#66]: https://github.com/FossifyOrg/Launcher/issues/66
 [#69]: https://github.com/FossifyOrg/Launcher/issues/69
 [#74]: https://github.com/FossifyOrg/Launcher/issues/74
+[#94]: https://github.com/FossifyOrg/Launcher/issues/94
 [#100]: https://github.com/FossifyOrg/Launcher/issues/100
 [#103]: https://github.com/FossifyOrg/Launcher/issues/103
 [#106]: https://github.com/FossifyOrg/Launcher/issues/106

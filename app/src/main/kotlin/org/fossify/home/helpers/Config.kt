@@ -32,6 +32,16 @@ class Config(context: Context) : BaseConfig(context) {
         get() = prefs.getInt(LANDSCAPE_HOME_COLUMN_COUNT, homeColumnCount)
         set(count) = prefs.edit { putInt(LANDSCAPE_HOME_COLUMN_COUNT, count) }
 
+    /** True once landscape has counts of its own, instead of those of portrait. */
+    val hasLandscapeGrid: Boolean
+        get() = prefs.contains(LANDSCAPE_HOME_ROW_COUNT) || prefs.contains(LANDSCAPE_HOME_COLUMN_COUNT)
+
+    /** Makes landscape use the counts of portrait again. */
+    fun clearLandscapeGrid() = prefs.edit {
+        remove(LANDSCAPE_HOME_ROW_COUNT)
+        remove(LANDSCAPE_HOME_COLUMN_COUNT)
+    }
+
     /** Stores the counts landscape has now, so that a change to portrait no longer carries over to it. */
     fun keepLandscapeGrid() {
         val rows = landscapeHomeRowCount
