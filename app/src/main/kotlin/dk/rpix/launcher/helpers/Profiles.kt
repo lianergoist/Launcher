@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
+import androidx.annotation.RequiresApi
 
 /**
  * The user an app or a home screen item belongs to, as it is stored: 0 is the launcher's own
@@ -28,11 +29,36 @@ object Profiles {
     private fun userManager(context: Context) = context.getSystemService(UserManager::class.java)
 
     /**
-     * The profiles to show apps from. A private space is left out: it needs its own locked
-     * section in the drawer, which is step 5.1b of the plan.
+     * The profiles whose apps the drawer lists and the home screen keeps. A private space is
+     * left out: its apps are shown only in their own section of the drawer, see [privateSpace].
      */
     fun all(context: Context): List<UserHandle> =
         userManager(context).userProfiles.filterNot { isPrivate(context, it) }
+
+    /**
+     * The private space, or null when there is none or the launcher may not see it: that needs
+     * Android 15, the ACCESS_HIDDEN_PROFILES permission and being the default launcher. Its apps
+     * are kept in memory only, never in the database, so nothing of them is left while it is
+     * locked.
+     */
+    fun privateSpace(context: Context): UserHandle? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return null
+        return userManager(context).userProfiles.firstOrNull {
+            it != Process.myUserHandle() && userType(context, it) == UserManager.USER_TYPE_PROFILE_PRIVATE
+        }
+    }
+
+    fun isPrivateSpace(context: Context, userSerial: Long): Boolean =
+        userSerial != OWN_USER && privateSpace(context)?.let { serialOf(context, it) } == userSerial
+
+    /** LauncherApps.privateSpaceSettingsIntent came with Android 16; Android 15 has no way for a launcher to open them. */
+    val canOpenPrivateSpaceSettings = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
+
+    /** Locks the private space, or asks to unlock it, which may show the lock screen. */
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    fun setPrivateSpaceLocked(context: Context, user: UserHandle, locked: Boolean) {
+        userManager(context).requestQuietModeEnabled(locked, user)
+    }
 
     fun serialOf(context: Context, user: UserHandle): Long =
         if (user == Process.myUserHandle()) OWN_USER else userManager(context).getSerialNumberForUser(user)
@@ -42,7 +68,9 @@ object Profiles {
         if (userSerial == OWN_USER) {
             Process.myUserHandle()
         } else {
-            userManager(context).getUserForSerialNumber(userSerial)?.takeIf { it in all(context) }
+            userManager(context).getUserForSerialNumber(userSerial)?.takeIf {
+                it in all(context) || it == privateSpace(context)
+            }
         }
 
     /** False while a work profile is paused or still locked: its apps cannot be read or started then. */
@@ -56,11 +84,16 @@ object Profiles {
             return false
         }
         // a profile we may not ask about is not shown
-        val info = try {
-            context.getSystemService(LauncherApps::class.java).getLauncherUserInfo(user)
-        } catch (_: SecurityException) {
-            return true
-        }
-        return info?.userType == UserManager.USER_TYPE_PROFILE_PRIVATE
+        val type = userType(context, user)
+        return type == UNKNOWN_TYPE || type == UserManager.USER_TYPE_PROFILE_PRIVATE
+    }
+
+    private const val UNKNOWN_TYPE = "?"
+
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private fun userType(context: Context, user: UserHandle): String? = try {
+        context.getSystemService(LauncherApps::class.java).getLauncherUserInfo(user)?.userType
+    } catch (_: SecurityException) {
+        UNKNOWN_TYPE
     }
 }

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.os.Process
+import android.os.UserHandle
 import android.util.AttributeSet
 import android.view.MotionEvent
 import org.fossify.commons.extensions.beGone
@@ -26,6 +27,9 @@ import dk.rpix.launcher.extensions.getInitialCellSize
 import dk.rpix.launcher.extensions.setupDrawerBackground
 import dk.rpix.launcher.helpers.ITEM_TYPE_SHORTCUT
 import dk.rpix.launcher.helpers.ITEM_TYPE_WIDGET
+import dk.rpix.launcher.helpers.PackageUser
+import dk.rpix.launcher.helpers.Profiles
+import dk.rpix.launcher.helpers.WidgetProviders
 import dk.rpix.launcher.interfaces.WidgetsFragmentListener
 import dk.rpix.launcher.models.AppWidget
 import dk.rpix.launcher.models.HomeScreenGridItem
@@ -127,10 +131,12 @@ class WidgetsFragment(context: Context, attributeSet: AttributeSet) :
             var appWidgets = ArrayList<AppWidget>()
             val manager = AppWidgetManager.getInstance(context)
             val packageManager = context.packageManager
-            val infoList = manager.installedProviders
+            // of every profile, e.g. a work profile too
+            val infoList = WidgetProviders.all(context)
             for (info in infoList) {
                 val appPackageName = info.provider.packageName
-                val appMetadata = getAppMetadataFromPackage(appPackageName) ?: continue
+                val userSerial = Profiles.serialOf(context, info.profile)
+                val appMetadata = getAppMetadataFromPackage(appPackageName, info.profile) ?: continue
                 val appTitle = appMetadata.appTitle
                 val appIcon = appMetadata.appIcon
                 val widgetTitle = info.loadLabel(packageManager)
@@ -152,7 +158,8 @@ class WidgetsFragment(context: Context, attributeSet: AttributeSet) :
                         isShortcut = false,
                         className = className,
                         providerInfo = info,
-                        activityInfo = null
+                        activityInfo = null,
+                        userSerial = userSerial
                     )
                 appWidgets.add(widget)
             }
@@ -165,7 +172,7 @@ class WidgetsFragment(context: Context, attributeSet: AttributeSet) :
                 val componentInfo = info.activityInfo.applicationInfo
                 val appTitle = componentInfo.loadLabel(packageManager).toString()
                 val appPackageName = componentInfo.packageName
-                val appMetadata = getAppMetadataFromPackage(appPackageName) ?: continue
+                val appMetadata = getAppMetadataFromPackage(appPackageName, Process.myUserHandle()) ?: continue
                 val appIcon = appMetadata.appIcon
                 val widgetTitle = info.loadLabel(packageManager).toString()
                 val widgetPreviewImage = packageManager.getDrawable(
@@ -192,6 +199,7 @@ class WidgetsFragment(context: Context, attributeSet: AttributeSet) :
             appWidgets = appWidgets.sortedWith(
                 compareBy({ it.appTitle },
                     { it.appPackageName },
+                    { it.userSerial },
                     { it.widgetTitle })
             ).toMutableList() as ArrayList<AppWidget>
             widgets = appWidgets
@@ -213,11 +221,13 @@ class WidgetsFragment(context: Context, attributeSet: AttributeSet) :
             widgets
         }
 
-        var currentAppPackageName = ""
+        // the same app in a work profile has a section of its own
+        var currentApp: PackageUser? = null
         val widgetListItems = ArrayList<WidgetsListItem>()
         var currentAppWidgets = ArrayList<AppWidget>()
         filteredWidgets.forEach { appWidget ->
-            if (appWidget.appPackageName != currentAppPackageName) {
+            val app = PackageUser(appWidget.appPackageName, appWidget.userSerial)
+            if (app != currentApp) {
                 if (widgetListItems.isNotEmpty()) {
                     widgetListItems.add(WidgetsListItemsHolder(currentAppWidgets))
                     currentAppWidgets = ArrayList()
@@ -227,7 +237,7 @@ class WidgetsFragment(context: Context, attributeSet: AttributeSet) :
             }
 
             currentAppWidgets.add(appWidget)
-            currentAppPackageName = appWidget.appPackageName
+            currentApp = app
         }
 
         if (widgetListItems.isNotEmpty()) {
@@ -267,17 +277,19 @@ class WidgetsFragment(context: Context, attributeSet: AttributeSet) :
         binding.searchBar.updateColors()
     }
 
-    private fun getAppMetadataFromPackage(packageName: String): WidgetsListSection? {
+    /** The title and icon of [packageName] in [user]; the icon has the work badge in a work profile. */
+    private fun getAppMetadataFromPackage(packageName: String, user: UserHandle): WidgetsListSection? {
         try {
-            val appInfo = activity!!.packageManager.getApplicationInfo(packageName, 0)
-            val appTitle = activity!!.packageManager.getApplicationLabel(appInfo).toString()
-
             val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-            val activityList = launcher.getActivityList(packageName, Process.myUserHandle())
+            val packageManager = activity!!.packageManager
+            val appInfo = launcher.getApplicationInfo(packageName, 0, user)
+            val appTitle = packageManager.getApplicationLabel(appInfo).toString()
+
+            val activityList = launcher.getActivityList(packageName, user)
             var appIcon = activityList.firstOrNull()?.getBadgedIcon(0)
 
             if (appIcon == null) {
-                appIcon = context.packageManager.getApplicationIcon(packageName)
+                appIcon = packageManager.getUserBadgedIcon(packageManager.getApplicationIcon(appInfo), user)
             }
 
             if (appTitle.isNotEmpty()) {
@@ -323,7 +335,8 @@ class WidgetsFragment(context: Context, attributeSet: AttributeSet) :
             providerInfo = appWidget.providerInfo,
             activityInfo = appWidget.activityInfo,
             widthCells = appWidget.widthCells,
-            heightCells = appWidget.heightCells
+            heightCells = appWidget.heightCells,
+            userSerial = appWidget.userSerial
         )
 
         activity?.widgetLongPressedOnList(gridItem)

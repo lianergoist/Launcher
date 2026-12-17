@@ -16,10 +16,12 @@ import org.fossify.commons.extensions.realScreenSize
 import dk.rpix.launcher.R
 import dk.rpix.launcher.activities.SimpleActivity
 import dk.rpix.launcher.databinding.ItemLauncherLabelBinding
+import dk.rpix.launcher.databinding.ItemPrivateSpaceHeaderBinding
 import dk.rpix.launcher.extensions.animateScale
 import dk.rpix.launcher.extensions.config
 import dk.rpix.launcher.extensions.drawerIconLoadSize
 import dk.rpix.launcher.helpers.AppIconCache
+import dk.rpix.launcher.helpers.Profiles
 import dk.rpix.launcher.interfaces.AllAppsListener
 import dk.rpix.launcher.models.AppLauncher
 
@@ -27,7 +29,7 @@ class LaunchersAdapter(
     val activity: SimpleActivity,
     val allAppsListener: AllAppsListener,
     val itemClick: (Any) -> Unit
-) : ListAdapter<AppLauncher, LaunchersAdapter.ViewHolder>(AppLauncherDiffCallback()),
+) : ListAdapter<DrawerEntry, RecyclerView.ViewHolder>(DrawerEntryDiffCallback()),
     RecyclerViewFastScroller.OnPopupTextUpdate {
 
     private var textColor = activity.getProperTextColor()
@@ -39,28 +41,36 @@ class LaunchersAdapter(
         calculateIconWidth()
     }
 
-    override fun getItemId(position: Int): Long {
-        return getItem(position).getLauncherIdentifier().hashCode().toLong()
+    override fun getItemId(position: Int): Long = getItem(position).stableId()
+
+    override fun getItemViewType(position: Int) = when (getItem(position)) {
+        is DrawerEntry.App -> VIEW_TYPE_APP
+        is DrawerEntry.PrivateSpaceHeader -> VIEW_TYPE_PRIVATE_SPACE
     }
 
     fun launchFirstApp(): Boolean {
-        val launcher = currentList.firstOrNull() ?: return false
+        val launcher = currentList.firstNotNullOfOrNull { (it as? DrawerEntry.App)?.launcher } ?: return false
         itemClick(launcher)
         return true
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-        val binding = ItemLauncherLabelBinding.inflate(
-            LayoutInflater.from(parent.context), parent, false
-        )
-        return ViewHolder(binding.root)
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val inflater = LayoutInflater.from(parent.context)
+        return if (viewType == VIEW_TYPE_PRIVATE_SPACE) {
+            PrivateSpaceViewHolder(ItemPrivateSpaceHeaderBinding.inflate(inflater, parent, false))
+        } else {
+            ViewHolder(ItemLauncherLabelBinding.inflate(inflater, parent, false).root)
+        }
     }
 
-    override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        holder.bindView(getItem(position))
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        when (val entry = getItem(position)) {
+            is DrawerEntry.App -> (holder as ViewHolder).bindView(entry.launcher)
+            is DrawerEntry.PrivateSpaceHeader -> (holder as PrivateSpaceViewHolder).bind(entry.locked)
+        }
     }
 
-    override fun submitList(list: MutableList<AppLauncher>?) {
+    override fun submitList(list: MutableList<DrawerEntry>?) {
         calculateIconWidth()
         super.submitList(list)
     }
@@ -76,6 +86,27 @@ class LaunchersAdapter(
         if (newTextColor != textColor) {
             textColor = newTextColor
             notifyDataSetChanged()
+        }
+    }
+
+    /** The row that opens the private space section: tap it to lock or unlock. */
+    inner class PrivateSpaceViewHolder(private val binding: ItemPrivateSpaceHeaderBinding) :
+        RecyclerView.ViewHolder(binding.root) {
+        fun bind(locked: Boolean) {
+            binding.privateSpaceLabel.setTextColor(textColor)
+            binding.privateSpaceAction.setTextColor(textColor)
+            binding.privateSpaceIcon.setImageDrawable(
+                activity.resources.getColoredDrawableWithColor(org.fossify.commons.R.drawable.ic_lock_vector, textColor)
+            )
+            binding.privateSpaceSettings.setImageDrawable(
+                activity.resources.getColoredDrawableWithColor(org.fossify.commons.R.drawable.ic_settings_cog_vector, textColor)
+            )
+            binding.privateSpaceAction.setText(
+                if (locked) R.string.private_space_unlock else R.string.private_space_lock
+            )
+            binding.privateSpaceSettings.beVisibleIf(!locked && Profiles.canOpenPrivateSpaceSettings)
+            binding.root.setOnClickListener { allAppsListener.onPrivateSpaceLockClicked(lock = !locked) }
+            binding.privateSpaceSettings.setOnClickListener { allAppsListener.onPrivateSpaceSettingsClicked() }
         }
     }
 
@@ -154,9 +185,12 @@ class LaunchersAdapter(
         }
     }
 
-    override fun onChange(position: Int) = currentList.getOrNull(position)?.getBubbleText() ?: ""
+    override fun onChange(position: Int) =
+        (currentList.getOrNull(position) as? DrawerEntry.App)?.launcher?.getBubbleText() ?: ""
 
     companion object {
+        const val VIEW_TYPE_APP = 0
+        const val VIEW_TYPE_PRIVATE_SPACE = 1
         private const val LAUNCHER_SCALE_NORMAL = 1f
         private const val LAUNCHER_SCALE_PRESSED = 1.15f
         private const val LAUNCHER_SCALE_UP_DURATION = 100L
@@ -166,15 +200,28 @@ class LaunchersAdapter(
     }
 }
 
-private class AppLauncherDiffCallback : DiffUtil.ItemCallback<AppLauncher>() {
-    override fun areItemsTheSame(oldItem: AppLauncher, newItem: AppLauncher): Boolean {
-        return oldItem.getLauncherIdentifier().hashCode().toLong() ==
-                newItem.getLauncherIdentifier().hashCode().toLong()
-    }
+/** A row of the app drawer: an app, or the header of the private space section. */
+sealed class DrawerEntry {
+    data class App(val launcher: AppLauncher) : DrawerEntry()
+    data class PrivateSpaceHeader(val locked: Boolean) : DrawerEntry()
 
-    override fun areContentsTheSame(oldItem: AppLauncher, newItem: AppLauncher): Boolean {
-        return oldItem.title == newItem.title &&
-                oldItem.order == newItem.order &&
-                oldItem.thumbnailColor == newItem.thumbnailColor
+    fun stableId(): Long = when (this) {
+        is App -> launcher.getLauncherIdentifier().hashCode().toLong()
+        // no app identifier hashes to a value outside the Int range
+        is PrivateSpaceHeader -> Long.MAX_VALUE
+    }
+}
+
+private class DrawerEntryDiffCallback : DiffUtil.ItemCallback<DrawerEntry>() {
+    override fun areItemsTheSame(oldItem: DrawerEntry, newItem: DrawerEntry) =
+        oldItem.stableId() == newItem.stableId()
+
+    override fun areContentsTheSame(oldItem: DrawerEntry, newItem: DrawerEntry): Boolean = when {
+        oldItem is DrawerEntry.App && newItem is DrawerEntry.App ->
+            oldItem.launcher.title == newItem.launcher.title &&
+                oldItem.launcher.order == newItem.launcher.order &&
+                oldItem.launcher.thumbnailColor == newItem.launcher.thumbnailColor
+
+        else -> oldItem == newItem
     }
 }
