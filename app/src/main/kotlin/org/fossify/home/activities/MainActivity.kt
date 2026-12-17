@@ -89,6 +89,7 @@ import org.fossify.home.helpers.ITEM_TYPE_WIDGET
 import org.fossify.home.helpers.AppChangeMonitor
 import org.fossify.home.helpers.AppSync
 import org.fossify.home.helpers.IconCache
+import org.fossify.home.helpers.homeRepository
 import org.fossify.home.helpers.REQUEST_ALLOW_BINDING_WIDGET
 import org.fossify.home.helpers.REQUEST_CONFIGURE_WIDGET
 import org.fossify.home.helpers.REQUEST_CREATE_SHORTCUT
@@ -574,7 +575,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                 runOnUiThread {
                     binding.homeScreenGrid.root.skipToPage(page)
                 }
-                // delay showing the shortcut both to let the user see adding it in realtime and hackily avoid concurrent modification exception at HomeScreenGrid
+                // delay showing the shortcut to let the user see adding it in realtime
                 Thread.sleep(2000)
 
                 try {
@@ -688,7 +689,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     /** Writes a sync step of [AppSync] to the database and the cached app list. */
     private fun applyAppSync(changes: AppSync.Changes) {
         changes.removedFromDrawer.forEach { launchersDB.deleteApp(it) }
-        changes.homeItemsToDelete.forEach { homeScreenGridItemsDB.deleteByPackageName(it) }
+        changes.homeItemsToDelete.forEach { homeRepository.write { deleteByPackageName(it) } }
         IconCache.launchers = changes.launchers
     }
 
@@ -1381,7 +1382,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         } catch (_: Exception) {
         }
 
-        homeScreenGridItemsDB.insertAll(homeScreenGridItems)
+        homeRepository.write { insertAll(homeScreenGridItems) }
     }
 
     fun handleWidgetBinding(

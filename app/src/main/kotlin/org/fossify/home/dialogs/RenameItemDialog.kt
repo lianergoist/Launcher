@@ -5,9 +5,8 @@ import android.app.AlertDialog
 import android.view.ContextThemeWrapper
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.fossify.commons.extensions.*
-import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.home.databinding.DialogRenameItemBinding
-import org.fossify.home.extensions.homeScreenGridItemsDB
+import org.fossify.home.helpers.homeRepository
 import org.fossify.home.models.HomeScreenGridItem
 
 class RenameItemDialog(val activity: Activity, val item: HomeScreenGridItem, val callback: () -> Unit) {
@@ -36,8 +35,8 @@ class RenameItemDialog(val activity: Activity, val item: HomeScreenGridItem, val
                     alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         val newTitle = binding.renameItemEdittext.value
                         if (newTitle.isNotEmpty()) {
-                            ensureBackgroundThread {
-                                val result = activity.homeScreenGridItemsDB.updateItemTitle(newTitle, item.id!!)
+                            val itemId = item.id!!
+                            activity.homeRepository.read({ updateItemTitle(newTitle, itemId) }) { result ->
                                 if (result == 1) {
                                     callback()
                                     alertDialog.dismiss()
