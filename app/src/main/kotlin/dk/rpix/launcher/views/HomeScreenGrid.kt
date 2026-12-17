@@ -14,6 +14,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Point
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
@@ -29,7 +30,6 @@ import android.util.Size
 import android.util.SizeF
 import android.view.MotionEvent
 import android.view.View
-import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.RelativeLayout
 import androidx.core.graphics.createBitmap
@@ -65,6 +65,9 @@ import dk.rpix.launcher.helpers.CellRect
 import dk.rpix.launcher.helpers.Drop
 import dk.rpix.launcher.helpers.DropPlan
 import dk.rpix.launcher.helpers.DropPlanner
+import dk.rpix.launcher.helpers.FolderChild
+import dk.rpix.launcher.helpers.FolderRules
+import dk.rpix.launcher.helpers.FolderTidy
 import dk.rpix.launcher.helpers.Footprint
 import dk.rpix.launcher.helpers.GridLayout
 import dk.rpix.launcher.helpers.ITEM_TYPE_ICON
@@ -73,12 +76,9 @@ import dk.rpix.launcher.helpers.ITEM_TYPE_WIDGET
 import dk.rpix.launcher.models.HomeScreenGridItem
 import java.util.concurrent.Executors
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sign
-import kotlin.math.sqrt
 
 class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     RelativeLayout(context, attrs, defStyle) {
@@ -122,9 +122,9 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     private val labelLayoutCache = LruCache<String, StaticLayout>(LABEL_LAYOUT_CACHE_SIZE)
     private val drag = DragController(object : DragController.Host {
         override fun isInsideOpenFolder(x: Int, y: Int) =
-            currentlyOpenFolder?.getDrawingRect()?.contains(x.toFloat(), y.toFloat())
+            if (folders.isOpen) folders.drawingRect().contains(x.toFloat(), y.toFloat()) else null
 
-        override fun closeFolder() = this@HomeScreenGrid.closeFolder()
+        override fun closeFolder() = folders.close()
 
         override fun folderUnder(x: Int, y: Int, item: HomeScreenGridItem): HomeScreenGridItem? {
             if (!item.isSingleCellType() || item.type == ITEM_TYPE_FOLDER) {
@@ -141,13 +141,11 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         }
 
         override fun openFolderFor(folder: HomeScreenGridItem, item: HomeScreenGridItem) {
-            if (
-                folder.toFolder().getItems().count() >= HomeScreenGridItem.FOLDER_MAX_CAPACITY
-                && item.parentId != folder.id
-            ) {
-                performHapticFeedback()
+            val alreadyInside = item.parentId == folder.id
+            if (FolderRules.canTake(folderChildren(folder.id!!).size, alreadyInside)) {
+                folders.open(folder)
             } else {
-                openFolder(folder)
+                performHapticFeedback()
             }
         }
 
@@ -180,7 +178,39 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         }
     )
 
-    private var currentlyOpenFolder: HomeScreenFolder? = null
+    private val folders = FolderController(object : FolderController.Host {
+        override fun folderItem(id: Long) = gridItems.firstOrNull { it.id == id && it.type == ITEM_TYPE_FOLDER }
+
+        override fun childrenOf(folderId: Long) = folderChildren(folderId)
+
+        override fun cellCenter(folder: HomeScreenGridItem): PointF? {
+            val cell = cells[folder.getTopLeft(rowCount)] ?: return null
+            return PointF((sideMargins.left + cell.centerX()).toFloat(), (sideMargins.top + cell.centerY()).toFloat())
+        }
+
+        override fun bounds() = RectF(
+            (left + sideMargins.left).toFloat(),
+            (top + sideMargins.top).toFloat(),
+            (right - sideMargins.right).toFloat(),
+            (bottom - sideMargins.bottom).toFloat()
+        )
+
+        override fun metrics() = FolderController.Metrics(
+            cellWidth = cellWidth,
+            cellHeight = cellHeight,
+            padding = folderPadding,
+            titleHeight = folderTitleTextPaint.textSize,
+            labelHeight = if (context.config.showHomeAppLabels) textPaint.textSize + 2 * labelSideMargin else 0f,
+        )
+
+        override fun redraw() = redrawGrid()
+
+        override fun post(action: () -> Unit) {
+            this@HomeScreenGrid.post(action)
+        }
+
+        override fun openFolderChanged() = accessibilityHelper.invalidateRoot()
+    })
 
     // apply fake margins at the home screen. Real ones would cause the icons be cut at dragging at screen sides
     var sideMargins = Rect()
@@ -366,8 +396,9 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         gridItems = ArrayList(items)
         // a folder's icon is built from its apps, so only once they are all in the list
         gridItems.filter { it.type == ITEM_TYPE_FOLDER }.forEach { folder ->
-            folder.drawable = folder.toFolder().generateDrawable()
+            folder.drawable = folderPreview(folder)
         }
+        folders.itemsChanged()
         syncWidgets()
         accessibilityHelper.invalidateRoot()
         redrawGrid()
@@ -443,6 +474,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         removeItemFromHomeScreen(item)
 
         gridItems.removeIf { it.id == item.id }
+        folders.itemsChanged()
         if (pager.isOutsideOfPageRange()) {
             post {
                 prevPage()
@@ -459,17 +491,11 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     private fun removeItemFromHomeScreen(item: HomeScreenGridItem) {
         val id = item.id
         val parentId = item.parentId
-        val left = item.left
         if (id != null) {
             context.homeRepository.write { deleteById(id) }
             if (parentId != null) {
-                gridItems
-                    .filter { it.parentId == parentId && it.left > left && it.id != id }
-                    .forEach { it.left -= 1 }
-
-                context.homeRepository.write {
-                    shiftFolderItems(folderId = parentId, shiftFrom = left, shiftBy = -1, excludingId = id)
-                }
+                gridItems.removeIf { it.id == id }
+                tidyFolder(parentId)
             }
         }
 
@@ -496,7 +522,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
         if (draggedItem!!.drawable == null) {
             if (draggedItem?.type == ITEM_TYPE_FOLDER) {
-                draggedItem!!.drawable = draggedGridItem.toFolder().generateDrawable()
+                draggedItem!!.drawable = folderPreview(draggedGridItem)
             } else {
                 draggedItem!!.drawable = if (draggedGridItem.type == ITEM_TYPE_ICON) {
                     context.getHomeIconDrawable(draggedGridItem.packageName, draggedGridItem.activityName)
@@ -718,13 +744,10 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
     private fun addAppIconOrShortcut() {
         val draggedHomeGridItem = gridItems.firstOrNull { it.id == draggedItem?.id }
-        val folder = currentlyOpenFolder
-        if (folder != null && folder.getItemsDrawingRect().contains(drag.x.toFloat(), drag.y.toFloat())) {
+        val openFolder = folders.openFolder
+        if (openFolder != null && folders.itemsRect().contains(drag.x.toFloat(), drag.y.toFloat())) {
             // into the open folder, at the place closest to the finger
-            val xIndex = folder.getItemsGridCenters().minByOrNull {
-                abs(it.second - drag.x + sideMargins.left) + abs(it.third - drag.y + sideMargins.top)
-            }?.first ?: 0
-            addAppIconOrShortcut(draggedHomeGridItem, xIndex, 0, folder.item.id, toFolderEnd = false)
+            addAppIconOrShortcut(draggedHomeGridItem, 0, 0, openFolder.id, folders.placeAt(drag.x, drag.y))
             return
         }
 
@@ -739,13 +762,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         when (val drop = plan.drop) {
             is Drop.Cell -> addAppIconOrShortcut(draggedHomeGridItem, drop.column, drop.row)
             is Drop.Onto -> if (drop.targetIsFolder) {
-                addAppIconOrShortcut(
-                    draggedHomeGridItem,
-                    drop.column,
-                    drop.row,
-                    drop.targetId,
-                    toFolderEnd = drop.targetId != currentlyOpenFolder?.item?.id
-                )
+                // onto a closed folder: at its end
+                addAppIconOrShortcut(draggedHomeGridItem, drop.column, drop.row, drop.targetId)
             } else {
                 makeFolder(drop, draggedHomeGridItem)
             }
@@ -761,16 +779,21 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     /** Puts the dragged app and the app it was dropped onto into a new folder. */
     private fun makeFolder(drop: Drop.Onto, draggedHomeGridItem: HomeScreenGridItem?) {
         val target = gridItems.firstOrNull { it.id == drop.targetId } ?: return drag.finish()
+        // without the app's package name: an item with it is deleted when that app is uninstalled
         val parentItem = target.copy(
             type = ITEM_TYPE_FOLDER,
             id = null,
-            title = resources.getString(org.fossify.commons.R.string.folder)
+            title = resources.getString(org.fossify.commons.R.string.folder),
+            packageName = "",
+            activityName = "",
+            drawable = null,
         )
         context.homeRepository.insert(parentItem) { folder ->
             val newId = folder.id!!
             target.apply {
                 parentId = newId
                 left = 0
+                right = 0
                 context.homeRepository.updatePosition(this)
             }
             gridItems.add(folder)
@@ -778,109 +801,48 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         }
     }
 
+    /**
+     * Puts the dragged app or shortcut at [column], [row] on the shown page, or, with
+     * [newParentId], into that folder at [place], or at its end when [place] is null.
+     */
     private fun addAppIconOrShortcut(
         draggedHomeGridItem: HomeScreenGridItem?,
-        xIndex: Int,
-        yIndex: Int,
+        column: Int,
+        row: Int,
         newParentId: Long? = null,
-        toFolderEnd: Boolean = true,
+        place: Int? = null,
     ) {
-        if (newParentId != null && newParentId != draggedHomeGridItem?.parentId) {
-            gridItems.firstOrNull { it.id == newParentId }?.also {
-                if (it.toFolder().getItems().count() >= HomeScreenGridItem.FOLDER_MAX_CAPACITY) {
-                    performHapticFeedback()
-                    drag.finish()
-                    redrawGrid()
-                    return
-                }
+        if (newParentId != null) {
+            val alreadyInside = draggedHomeGridItem != null && draggedHomeGridItem.parentId == newParentId
+            if (!FolderRules.canTake(folderChildren(newParentId).size, alreadyInside)) {
+                performHapticFeedback()
+                drag.finish()
+                redrawGrid()
+                return
             }
         }
 
-        val finalXIndex = if (newParentId != null) {
-            if (toFolderEnd) {
-                gridItems
-                    .firstOrNull { it.id == newParentId }
-                    ?.toFolder()
-                    ?.getItems()
-                    ?.maxOfOrNull { it.left + 1 } ?: 0
-            } else {
-                min(
-                    a = xIndex,
-                    b = gridItems
-                        .firstOrNull { it.id == newParentId }
-                        ?.toFolder()
-                        ?.getItems()
-                        ?.maxOfOrNull {
-                            if (draggedHomeGridItem?.parentId == newParentId) {
-                                it.left
-                            } else {
-                                it.left + 1
-                            }
-                        } ?: 0)
-            }
-        } else {
-            xIndex
-        }
         // we are moving an existing home screen item from one place to another
         if (draggedHomeGridItem != null) {
             draggedHomeGridItem.apply {
+                val itemId = id!!
                 val oldParentId = parentId
-                val oldLeft = left
                 val oldPage = page
-                left = finalXIndex
-                top = yIndex
-                right = finalXIndex
-                bottom = yIndex
+                val order = newParentId?.let { folderOrderWith(it, itemId, place) }
+                left = column
+                top = row
+                right = column
+                bottom = row
                 page = pager.getCurrentPage()
-                docked = yIndex == rowCount - 1
+                docked = newParentId == null && row == rowCount - 1
                 parentId = newParentId
 
-                val oldParent = gridItems.firstOrNull { it.id == oldParentId }
-                val deleteOldParent = if (oldParent?.toFolder()?.getItems()?.isEmpty() == true) {
-                    gridItems.remove(oldParent)
-                    true
-                } else {
-                    false
-                }
-
-                val itemId = id!!
-                val newLeft = left
                 context.homeRepository.updatePosition(this, parentId = newParentId)
-                if (deleteOldParent && oldParentId != null) {
-                    context.homeRepository.write { deleteById(oldParentId) }
-                } else if (
-                    oldParentId != null
-                    && gridItems.none { it.parentId == oldParentId && it.left == oldLeft }
-                ) {
-                    gridItems
-                        .filter {
-                            it.parentId == oldParentId && it.left > oldLeft && it.id != itemId
-                        }
-                        .forEach {
-                            it.left -= 1
-                        }
-                    context.homeRepository.write { shiftFolderItems(oldParentId, oldLeft, -1, itemId) }
+                if (newParentId != null && order != null) {
+                    applyFolderOrder(newParentId, order)
                 }
-
-                if (
-                    newParentId != null
-                    && gridItems.any { it.parentId == newParentId && it.left == newLeft }
-                    && (newParentId != oldParentId || newLeft != oldLeft)
-                ) {
-                    gridItems
-                        .filter { it.parentId == newParentId && it.left >= newLeft && it.id != itemId }
-                        .forEach {
-                            it.left += 1
-                        }
-
-                    context.homeRepository.write {
-                        shiftFolderItems(
-                            folderId = newParentId,
-                            shiftFrom = newLeft - 1,
-                            shiftBy = +1,
-                            excludingId = itemId
-                        )
-                    }
+                if (oldParentId != null && oldParentId != newParentId) {
+                    tidyFolder(oldParentId)
                 }
 
                 if (page != oldPage && oldPage != 0) {
@@ -893,10 +855,10 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             // we are dragging a new item at the home screen from the All Apps fragment
             val newHomeScreenGridItem = HomeScreenGridItem(
                 id = null,
-                left = finalXIndex,
-                top = yIndex,
-                right = finalXIndex,
-                bottom = yIndex,
+                left = column,
+                top = row,
+                right = column,
+                bottom = row,
                 page = pager.getCurrentPage(),
                 packageName = draggedItem!!.packageName,
                 activityName = draggedItem!!.activityName,
@@ -906,49 +868,29 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 widgetId = -1,
                 shortcutId = "",
                 icon = draggedItem!!.icon,
-                docked = yIndex == rowCount - 1,
+                docked = newParentId == null && row == rowCount - 1,
                 parentId = newParentId,
                 drawable = draggedItem!!.drawable,
                 providerInfo = draggedItem!!.providerInfo,
                 activityInfo = draggedItem!!.activityInfo
             )
 
-            fun finalizeFolderOrder(newItem: HomeScreenGridItem) {
-                if (
-                    newParentId != null
-                    && gridItems.any { it.parentId == newParentId && it.left == newItem.left }
-                ) {
-                    gridItems
-                        .filter {
-                            it.parentId == newParentId
-                                    && it.left >= newItem.left && it.id != newItem.id
-                        }
-                        .forEach {
-                            it.left += 1
-                        }
-
-                    val shiftFrom = newItem.left - 1
-                    val newItemId = newItem.id
-                    context.homeRepository.write {
-                        shiftFolderItems(
-                            folderId = newParentId,
-                            shiftFrom = shiftFrom,
-                            shiftBy = +1,
-                            excludingId = newItemId
-                        )
-                    }
+            fun putInFolderOrder(newItem: HomeScreenGridItem) {
+                val newId = newItem.id ?: return
+                if (newParentId != null) {
+                    applyFolderOrder(newParentId, folderOrderWith(newParentId, newId, place))
                 }
             }
 
             if (newHomeScreenGridItem.type == ITEM_TYPE_ICON) {
-                storeAndShowGridItem(newHomeScreenGridItem, ::finalizeFolderOrder)
+                storeAndShowGridItem(newHomeScreenGridItem, ::putInFolderOrder)
             } else if (newHomeScreenGridItem.type == ITEM_TYPE_SHORTCUT) {
                 (context as? MainActivity)?.handleShorcutCreation(newHomeScreenGridItem.activityInfo!!) { shortcutId, label, icon ->
                     newHomeScreenGridItem.shortcutId = shortcutId
                     newHomeScreenGridItem.title = label
                     newHomeScreenGridItem.icon = icon.toBitmap()
                     newHomeScreenGridItem.drawable = icon
-                    storeAndShowGridItem(newHomeScreenGridItem, ::finalizeFolderOrder)
+                    storeAndShowGridItem(newHomeScreenGridItem, ::putInFolderOrder)
                 }
             }
         }
@@ -956,6 +898,59 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         drag.finish()
         redrawGrid()
     }
+
+    /** The items of [folderId] in their order once [itemId] is put at [place], or at the end. */
+    private fun folderOrderWith(folderId: Long, itemId: Long, place: Int?) =
+        FolderRules.reorder(folderChildren(folderId).mapNotNull { it.id }, itemId, place)
+
+    /** Gives the items of [folderId] the places of [order], here and in the database. */
+    private fun applyFolderOrder(folderId: Long, order: List<Long>) {
+        order.forEachIndexed { place, id ->
+            gridItems.firstOrNull { it.id == id }?.apply {
+                left = place
+                right = place
+            }
+        }
+        context.homeRepository.write { setFolderOrder(folderId, order) }
+    }
+
+    /**
+     * After an item left [folderId]: an empty folder goes, the last item takes the place of its
+     * folder, and otherwise the gap is closed. The same rule runs in the database, see
+     * HomeScreenGridItemsDao.tidyFolder.
+     */
+    private fun tidyFolder(folderId: Long) {
+        val folder = gridItems.firstOrNull { it.id == folderId && it.type == ITEM_TYPE_FOLDER } ?: return
+        val children = folderChildren(folderId)
+        when (val tidy = FolderRules.tidy(children.mapNotNull { child -> child.id?.let { FolderChild(it, child.left) } })) {
+            FolderTidy.Remove -> gridItems.remove(folder)
+            is FolderTidy.Dissolve -> {
+                children.firstOrNull { it.id == tidy.childId }?.apply {
+                    left = folder.left
+                    top = folder.top
+                    right = folder.right
+                    bottom = folder.bottom
+                    page = folder.page
+                    docked = folder.docked
+                    parentId = null
+                }
+                gridItems.remove(folder)
+            }
+
+            is FolderTidy.Renumber -> tidy.places.forEach { (id, place) ->
+                gridItems.firstOrNull { it.id == id }?.apply {
+                    left = place
+                    right = place
+                }
+            }
+        }
+        context.homeRepository.write { tidyFolder(folderId) }
+        folders.itemsChanged()
+    }
+
+    /** The items in the folder [folderId] as shown now, in their order. */
+    private fun folderChildren(folderId: Long) =
+        gridItems.filter { it.parentId == folderId && it.isSingleCellType() }.sortedBy { it.left }
 
     /** Stores a new item and shows it once it has an ID; [onStored] then runs on the UI thread. Can be called from any thread. */
     fun storeAndShowGridItem(item: HomeScreenGridItem, onStored: (HomeScreenGridItem) -> Unit = {}) {
@@ -1263,34 +1258,34 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             )
         }
 
-        val folder = currentlyOpenFolder
-        if (folder != null && folder.getItems().isNotEmpty()) {
-            val items = folder.getItems()
-            val folderRect = folder.getDrawingRect()
+        val folder = folders.openFolder
+        val folderItems = folders.children()
+        if (folder != null && folderItems.isNotEmpty()) {
+            val folderRect = folders.drawingRect()
 
             val currentViewPosition =
                 pager.getCurrentViewPositionInFullPageSpace() * width.toFloat()
-            val rectOffset = width * folder.item.page - currentViewPosition
+            val rectOffset = width * folder.page - currentViewPosition
             folderRect.offset(rectOffset, 0f)
 
             canvas.withScale(
-                x = folder.scale,
-                y = folder.scale,
+                x = folders.scale,
+                y = folders.scale,
                 pivotX = folderRect.centerX(),
                 pivotY = folderRect.centerY()
             ) {
                 canvas.drawRoundRect(
                     folderRect,
-                    roundedCornerRadius / folder.scale,
-                    roundedCornerRadius / folder.scale,
+                    roundedCornerRadius / folders.scale,
+                    roundedCornerRadius / folders.scale,
                     folderBackgroundPaint
                 )
                 val textX = folderRect.left + folderPadding
                 val textY = folderRect.top + folderPadding
                 val staticLayout = getLabelLayout(
-                    text = folder.item.title,
+                    text = folder.title,
                     paint = folderTitleTextPaint,
-                    width = (folderRect.width() - 2 * folderPadding * folder.scale).toInt(),
+                    width = (folderRect.width() - 2 * folderPadding * folders.scale).toInt(),
                     maxLines = 1
                 )
 
@@ -1298,32 +1293,24 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                     staticLayout.draw(canvas)
                 }
 
-                items.forEach { item ->
-                    val itemRect = folder.getItemRect(item)
-                    canvas.drawItemInCell(item, itemRect)
+                folderItems.forEach { item ->
+                    folders.itemRect(item)?.let { canvas.drawItemInCell(item, it) }
                 }
             }
         }
 
         if (drag.hasMoved) {
             if (draggedItem!!.isSingleCellType()) {
-                if (folder != null && folder.getItemsDrawingRect().contains(
-                        (drag.x).toFloat(),
-                        (drag.y).toFloat()
-                    )
-                ) {
+                if (folder != null && folders.itemsRect().contains(drag.x.toFloat(), drag.y.toFloat())) {
+                    val center = folders.slotCenter(folders.placeAt(drag.x, drag.y))
+                    val cellSize = min(cellWidth, cellHeight)
 
-                    val center = folder.getItemsGridCenters().minBy {
-                        abs(it.second - drag.x + sideMargins.left) + abs(it.third - drag.y + sideMargins.top)
-                    }
-                    val cellSize = folder.getCellSize()
-
-                    val shadowX = center.second - cellSize / 2 + iconMargin + iconSize / 2f
-                    val shadowY = center.third - cellSize / 2 + iconMargin + iconSize / 2
+                    val shadowX = center.x - cellSize / 2 + iconMargin + iconSize / 2f
+                    val shadowY = center.y - cellSize / 2 + iconMargin + iconSize / 2f
 
                     canvas.drawCircle(
                         shadowX,
-                        shadowY.toFloat(),
+                        shadowY,
                         iconSize / 2f,
                         dragShadowCirclePaint
                     )
@@ -1350,7 +1337,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 val drawableX = (drag.x - iconSize / 1.5f).toInt()
                 val drawableY = (drag.y - iconSize / 1.2f).toInt()
                 val newDrawable = if (draggedItem?.type == ITEM_TYPE_FOLDER) {
-                    draggedItem!!.toFolder().generateDrawable()
+                    folderPreview(draggedItem!!)
                 } else {
                     draggedItem!!.drawable?.constantState?.newDrawable()?.mutate()
                 }
@@ -1445,11 +1432,10 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             fillCellSizes()
         }
 
-        val folder = currentlyOpenFolder
+        val itemRect = if (folders.isOpen(item.parentId)) folders.itemRect(item) else null
         val clickableLeft: Int
         val clickableTop: Int
-        if (folder != null && item.parentId == folder.item.id) {
-            val itemRect = folder.getItemRect(item)
+        if (itemRect != null) {
             clickableLeft = itemRect.left
             clickableTop = itemRect.top - iconMargin
         } else {
@@ -1479,8 +1465,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             return null
         }
 
-        currentlyOpenFolder?.also { folder ->
-            folder.getItems().forEach { gridItem ->
+        if (folders.isOpen) {
+            folders.children().forEach { gridItem ->
                 val rect = getClickableRect(gridItem)
                 if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
                     return gridItem
@@ -1489,7 +1475,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         }
 
         // if a folder is open, we only want to allow clicks on items in the folder
-        if (currentlyOpenFolder != null) {
+        if (folders.isOpen) {
             return null
         }
 
@@ -1552,8 +1538,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                     .filter {
                         it.visibleOnCurrentPage()
                                 || (
-                                currentlyOpenFolder != null
-                                        && it.parentId == currentlyOpenFolder?.item?.id
+                                folders.isOpen(it.parentId)
                                 )
                     }
                     .sortedBy {
@@ -1598,8 +1583,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 item.title
             }
 
-            val viewBounds = if (item == currentlyOpenFolder?.item) {
-                currentlyOpenFolder?.getDrawingRect()?.toRect()
+            val viewBounds = if (folders.isOpen(item.id)) {
+                folders.drawingRect().toRect()
             } else if (item.type == ITEM_TYPE_WIDGET) {
                 val widgetPos = calculateWidgetPos(item.getTopLeft(rowCount))
                 val left = widgetPos.x
@@ -1630,7 +1615,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 ?: throw IllegalArgumentException("Unknown id")
             when (action) {
                 AccessibilityNodeInfoCompat.ACTION_CLICK -> itemClickListener?.apply {
-                    if (item == currentlyOpenFolder?.item) {
+                    if (folders.isOpen(item.id)) {
                         closeFolder(true)
                     } else {
                         invoke(item)
@@ -1689,30 +1674,14 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         pager.finalizeSwipe()
     }
 
-    fun openFolder(folder: HomeScreenGridItem) {
-        if (currentlyOpenFolder == null) {
-            currentlyOpenFolder = folder.toFolder(animateOpening = true)
-            redrawGrid()
-        } else if (currentlyOpenFolder?.item?.id != folder.id) {
-            closeFolder()
-        }
-        accessibilityHelper.invalidateRoot()
-    }
+    fun openFolder(folder: HomeScreenGridItem) = folders.open(folder)
 
-    fun isFolderOpen() = currentlyOpenFolder != null
+    fun isFolderOpen() = folders.isOpen
 
-    fun closeFolder(redraw: Boolean = false) {
-        currentlyOpenFolder?.animateClosing {
-            currentlyOpenFolder = null
-            if (redraw) {
-                redrawGrid()
-            }
-            accessibilityHelper.invalidateRoot()
-        }
-    }
+    fun closeFolder(redraw: Boolean = false) = folders.close(redraw)
 
     override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean {
-        return if (currentlyOpenFolder != null) {
+        return if (folders.isOpen) {
             true
         } else {
             super.onInterceptTouchEvent(ev)
@@ -1725,7 +1694,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
             // each item has its own drawable, so it can be drawn directly without a copy per frame
             val drawable = if (item.type == ITEM_TYPE_FOLDER) {
-                item.toFolder().getPreview()
+                folderPreview(item)
             } else {
                 item.drawable
             }
@@ -1810,260 +1779,69 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     private fun HomeScreenGridItem.isSingleCellType() =
         (type == ITEM_TYPE_ICON || type == ITEM_TYPE_SHORTCUT || type == ITEM_TYPE_FOLDER)
 
-    private fun HomeScreenGridItem.toFolder(animateOpening: Boolean = false) =
-        HomeScreenFolder(this, animateOpening)
+    /** The folder's icon, built again only when its apps, their icons or the icon size change. */
+    private fun folderPreview(folder: HomeScreenGridItem): Drawable? {
+        val id = folder.id ?: return null
+        val children = folderChildren(id)
+        val key = children.joinToString(
+            separator = ",",
+            prefix = "$iconSize|${folderIconBackgroundPaint.color}|"
+        ) { "${it.id}:${System.identityHashCode(it.drawable)}" }
 
-    private inner class HomeScreenFolder(
-        val item: HomeScreenGridItem,
-        animateOpening: Boolean,
-    ) {
-        var scale: Float = 1f
-        private var closing = false
-
-        init {
-            if (animateOpening) {
-                scale = 0f
-                post {
-                    ValueAnimator.ofFloat(0f, 1f)
-                        .apply {
-                            interpolator = DecelerateInterpolator()
-                            addUpdateListener {
-                                scale = it.animatedValue as Float
-                                redrawGrid()
-                            }
-                            addListener(object : AnimatorListenerAdapter() {
-                                override fun onAnimationEnd(animation: Animator) {
-                                    super.onAnimationEnd(animation)
-                                    scale = 1f
-                                    redrawGrid()
-                                }
-                            })
-                            duration = FOLDER_ANIMATION_DURATION
-                            start()
-                        }
-                }
-            }
+        folderPreviewCache[id]?.let { (cachedKey, preview) ->
+            if (cachedKey == key) return preview
         }
 
-        fun getItems(): List<HomeScreenGridItem> {
-            return gridItems
-                .toList()
-                .filter { it.isSingleCellType() && it.parentId == item.id }
+        val preview = drawFolderPreview(children)
+        folderPreviewCache[id] = key to preview
+        return preview
+    }
+
+    /** A folder's icon: a circle with small copies of the icons of [children], in their order. */
+    private fun drawFolderPreview(children: List<HomeScreenGridItem>): Drawable? {
+        if (iconSize == 0 || children.isEmpty()) {
+            return null
         }
 
-        /** The folder's icon, built again only when its apps, their icons or the icon size change. */
-        fun getPreview(): Drawable? {
-            val id = item.id ?: return generateDrawable()
-            val key = getItems().joinToString(
-                separator = ",",
-                prefix = "$iconSize|${folderIconBackgroundPaint.color}|"
-            ) { "${it.id}:${it.left}:${System.identityHashCode(it.drawable)}" }
-
-            folderPreviewCache[id]?.let { (cachedKey, preview) ->
-                if (cachedKey == key) return preview
-            }
-
-            val preview = generateDrawable()
-            folderPreviewCache[id] = key to preview
-            return preview
-        }
-
-        fun generateDrawable(): Drawable? {
-            if (iconSize == 0) {
-                return null
-            }
-
-            val items = getItems()
-            val itemsCount = items.count()
-
-            if (itemsCount == 0) {
-                return null
-            }
-
-            val bitmap = createBitmap(iconSize, iconSize)
-            val canvas = Canvas(bitmap)
-            val circlePath = Path().apply {
-                addCircle(
-                    (iconSize / 2).toFloat(),
-                    (iconSize / 2).toFloat(),
-                    (iconSize / 2).toFloat(),
-                    Path.Direction.CCW
-                )
-            }
-            canvas.clipPath(circlePath)
-            canvas.drawPaint(folderIconBackgroundPaint)
-            val folderColumnCount = ceil(sqrt(itemsCount.toDouble())).roundToInt()
-            val folderRowCount = ceil(itemsCount.toFloat() / folderColumnCount).roundToInt()
-            val scaledCellSize = (iconSize.toFloat() / folderColumnCount)
-            val scaledGap = scaledCellSize / 4f
-            val scaledIconSize =
-                (iconSize - (folderColumnCount + 1) * scaledGap) / folderColumnCount
-            val extraYMargin =
-                if (folderRowCount < folderColumnCount) (scaledIconSize + scaledGap) / 2 else 0f
-            items.forEach {
-                val (row, column) = getItemPosition(it)
-                val drawableX = (scaledGap + column * scaledIconSize + column * scaledGap).toInt()
-                val drawableY =
-                    (extraYMargin + scaledGap + row * scaledIconSize + row * scaledGap).toInt()
-                val newDrawable = it.drawable?.constantState?.newDrawable()?.mutate()
-                newDrawable?.setBounds(
-                    drawableX,
-                    drawableY,
-                    drawableX + scaledIconSize.toInt(),
-                    drawableY + scaledIconSize.toInt()
-                )
-                newDrawable?.draw(canvas)
-            }
-            return bitmap.toDrawable(resources)
-        }
-
-        fun getDrawingRect(): RectF {
-            val count = getItems().count()
-            if (count == 0) {
-                return RectF(0f, 0f, 0f, 0f)
-            }
-            val columnsCount = ceil(sqrt(count.toDouble())).toInt()
-            val rowsCount = ceil(count.toFloat() / columnsCount).toInt()
-            val cellSize = getCellSize()
-            val gap = getGapSize()
-            val yGap = if (context.config.showHomeAppLabels) {
-                gap + textPaint.textSize + 2 * labelSideMargin
-            } else gap
-            val cell = cells[item.getTopLeft(rowCount)] ?: return RectF(0f, 0f, 0f, 0f)
-            val centerX = sideMargins.left + cell.centerX()
-            val centerY = sideMargins.top + cell.centerY()
-            val folderDialogWidth =
-                columnsCount * cellSize + 2 * folderPadding + (columnsCount - 1) * gap
-            val folderDialogHeight =
-                rowsCount * cellSize + 3 * folderPadding + folderTitleTextPaint.textSize + rowsCount * yGap
-            var folderDialogTop = centerY - folderDialogHeight / 2
-            var folderDialogLeft = centerX - folderDialogWidth / 2
-
-            if (folderDialogLeft < left + sideMargins.left) {
-                folderDialogLeft += left + sideMargins.left - folderDialogLeft
-            }
-            if (folderDialogLeft + folderDialogWidth > right - sideMargins.right) {
-                folderDialogLeft -= folderDialogLeft + folderDialogWidth - (right - sideMargins.right)
-            }
-            if (folderDialogTop < top + sideMargins.top) {
-                folderDialogTop += top + sideMargins.top - folderDialogTop
-            }
-            if (folderDialogTop + folderDialogHeight > bottom - sideMargins.bottom) {
-                folderDialogTop -= folderDialogTop + folderDialogHeight - (bottom - sideMargins.bottom)
-            }
-
-            return RectF(
-                folderDialogLeft,
-                folderDialogTop,
-                folderDialogLeft + folderDialogWidth,
-                folderDialogTop + folderDialogHeight
+        val count = children.size
+        val bitmap = createBitmap(iconSize, iconSize)
+        val canvas = Canvas(bitmap)
+        val circlePath = Path().apply {
+            addCircle(
+                (iconSize / 2).toFloat(),
+                (iconSize / 2).toFloat(),
+                (iconSize / 2).toFloat(),
+                Path.Direction.CCW
             )
         }
-
-        fun getItemsDrawingRect(): RectF {
-            val folderRect = getDrawingRect()
-            return RectF(
-                folderRect.left + folderPadding,
-                folderRect.top + folderPadding * 2 + folderTitleTextPaint.textSize,
-                folderRect.right - folderPadding,
-                folderRect.bottom - folderPadding
+        canvas.clipPath(circlePath)
+        canvas.drawPaint(folderIconBackgroundPaint)
+        val folderColumnCount = FolderRules.columns(count)
+        val folderRowCount = FolderRules.rows(count)
+        val scaledCellSize = (iconSize.toFloat() / folderColumnCount)
+        val scaledGap = scaledCellSize / 4f
+        val scaledIconSize =
+            (iconSize - (folderColumnCount + 1) * scaledGap) / folderColumnCount
+        val extraYMargin =
+            if (folderRowCount < folderColumnCount) (scaledIconSize + scaledGap) / 2 else 0f
+        children.forEachIndexed { place, child ->
+            val (column, row) = FolderRules.cellOf(place, count)
+            val drawableX = (scaledGap + column * scaledIconSize + column * scaledGap).toInt()
+            val drawableY =
+                (extraYMargin + scaledGap + row * scaledIconSize + row * scaledGap).toInt()
+            val newDrawable = child.drawable?.constantState?.newDrawable()?.mutate()
+            newDrawable?.setBounds(
+                drawableX,
+                drawableY,
+                drawableX + scaledIconSize.toInt(),
+                drawableY + scaledIconSize.toInt()
             )
+            newDrawable?.draw(canvas)
         }
-
-        fun getItemsGridCenters(): List<Triple<Int, Int, Int>> {
-            val count = getItems().count()
-            if (count == 0) {
-                return emptyList()
-            }
-
-            val columnsCount = ceil(sqrt(count.toDouble())).roundToInt()
-            val rowsCount = ceil(count.toFloat() / columnsCount).roundToInt()
-            val folderItemsRect = getItemsDrawingRect()
-            val cellSize = getCellSize()
-            val gap = getGapSize()
-            val yGap = if (context.config.showHomeAppLabels) {
-                gap + textPaint.textSize + 2 * labelSideMargin
-            } else gap
-            return (0 until columnsCount * rowsCount)
-                .toList()
-                .map { Pair(it % columnsCount, it / columnsCount) }
-                .mapIndexed { index, (x, y) ->
-                    Triple(
-                        index,
-                        (folderItemsRect.left + x * cellSize + x * gap + cellSize / 2).toInt(),
-                        (folderItemsRect.top + y * cellSize + y * yGap + cellSize / 2).toInt()
-                    )
-                }
-        }
-
-        private fun getItemPosition(item: HomeScreenGridItem): Pair<Int, Int> {
-            val count = getItems().count()
-            val columnsCount = ceil(sqrt(count.toDouble())).roundToInt()
-            val column = item.left % columnsCount
-            val row = item.left / columnsCount
-            return Pair(row, column)
-        }
-
-        fun getItemRect(item: HomeScreenGridItem): Rect {
-            val (row, column) = getItemPosition(item)
-            val itemsRect = getItemsDrawingRect()
-            val cellSize = getCellSize()
-            val gapSize = getGapSize()
-            val yGapSize = if (context.config.showHomeAppLabels) {
-                gapSize + textPaint.textSize + 2 * labelSideMargin
-            } else gapSize
-            val left = (itemsRect.left + column * cellSize + column * gapSize).roundToInt()
-            val top = (itemsRect.top + row * cellSize + row * yGapSize).roundToInt()
-            return Rect(
-                left,
-                top,
-                left + cellSize,
-                top + cellSize
-            )
-        }
-
-        fun animateClosing(callback: () -> Unit) {
-            post {
-                if (closing) {
-                    return@post
-                }
-                closing = true
-                ValueAnimator.ofFloat(scale, 0.2f)
-                    .apply {
-                        interpolator = DecelerateInterpolator()
-                        addUpdateListener {
-                            scale = it.animatedValue as Float
-                            redrawGrid()
-                        }
-                        addListener(object : AnimatorListenerAdapter() {
-                            override fun onAnimationEnd(animation: Animator) {
-                                super.onAnimationEnd(animation)
-                                scale = 0.2f
-                                callback()
-                            }
-                        })
-                        duration = (FOLDER_ANIMATION_DURATION * (max(0f, scale - 0.2f))).toLong()
-                        start()
-                    }
-            }
-        }
-
-        fun getCellSize(): Int = min(cellWidth, cellHeight)
-
-        private fun getGapSize(): Float {
-            val cellSize = getCellSize()
-            return if (cellSize == cellWidth) {
-                0f
-            } else {
-                cellSize / 5f
-            }
-        }
+        return bitmap.toDrawable(resources)
     }
 
     companion object {
-        private const val FOLDER_OPEN_HOLD_THRESHOLD = 500L
-        private const val FOLDER_CLOSE_HOLD_THRESHOLD = 300L
-        private const val FOLDER_ANIMATION_DURATION = 200L
 
         // enough for every label on a few pages, the dock and an open folder
         private const val LABEL_LAYOUT_CACHE_SIZE = 200

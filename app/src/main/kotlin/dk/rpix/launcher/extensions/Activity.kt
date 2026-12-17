@@ -114,7 +114,8 @@ fun Activity.handleGridItemPopupMenu(
 
         val launcherApps =
             applicationContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-        val shortcuts = if (launcherApps.hasShortcutHostPermission()) {
+        // a folder has the package name of the app it was made from, but none of its shortcuts
+        val shortcuts = if (gridItem.type != ITEM_TYPE_FOLDER && launcherApps.hasShortcutHostPermission()) {
             try {
                 val query = LauncherApps.ShortcutQuery().setQueryFlags(
                     LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
