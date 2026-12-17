@@ -8,8 +8,10 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.util.LruCache
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.graphics.drawable.toDrawable
 import java.util.concurrent.Executors
 
 /**
@@ -78,7 +80,16 @@ object AppIconCache {
             val info = activities.firstOrNull { it.componentName.className == activityName }
                 ?: activities.firstOrNull()
                 ?: return null
-            info.getBadgedIcon(0).toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val themed = IconPacks.iconFor(context, packageName, info.componentName.className, sizePx) { info.getIcon(0) }
+            if (themed == null) {
+                info.getBadgedIcon(0).toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            } else if (user == Process.myUserHandle()) {
+                themed
+            } else {
+                // a pack's icon gets the badge of the work profile too
+                context.packageManager.getUserBadgedIcon(themed.toDrawable(context.resources), user)
+                    .toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            }
         } catch (_: Exception) {
             return null
         }
@@ -101,6 +112,11 @@ object AppIconCache {
             val bitmap = load(appContext, packageName, activityName, userSerial, sizePx)
             mainHandler.post { callback(bitmap) }
         }
+    }
+
+    /** Forgets every icon, e.g. when another icon pack was chosen. */
+    fun clear() {
+        cache?.evictAll()
     }
 
     /** Forgets the icons of a package, e.g. after it was updated with a new icon. */

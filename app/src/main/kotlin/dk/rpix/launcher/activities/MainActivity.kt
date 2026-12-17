@@ -92,6 +92,7 @@ import dk.rpix.launcher.helpers.Profiles
 import dk.rpix.launcher.helpers.userSuffix
 import dk.rpix.launcher.helpers.AppSync
 import dk.rpix.launcher.helpers.IconCache
+import dk.rpix.launcher.helpers.IconPacks
 import dk.rpix.launcher.helpers.homeRepository
 import dk.rpix.launcher.helpers.REQUEST_ALLOW_BINDING_WIDGET
 import dk.rpix.launcher.helpers.REQUEST_CONFIGURE_WIDGET
@@ -332,6 +333,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         )
         binding.homeScreenGrid.root.updateColors()
         binding.allAppsFragment.root.onResume()
+        applyIconPackChange()
     }
 
     override fun onStop() {
@@ -687,6 +689,15 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     private fun onAppListChanged() {
         binding.allAppsFragment.root.gotLaunchers(IconCache.launchers)
         binding.widgetsFragment.root.getAppWidgets()
+        binding.homeScreenGrid.root.fetchGridItems()
+        runOnUiThread { applyIconPackChange() }
+    }
+
+    /** Shows the icons again if the icon pack was changed, updated or uninstalled. */
+    private fun applyIconPackChange() {
+        if (!IconPacks.iconsChanged) return
+        IconPacks.iconsChanged = false
+        binding.allAppsFragment.root.iconsChanged()
         binding.homeScreenGrid.root.fetchGridItems()
     }
 

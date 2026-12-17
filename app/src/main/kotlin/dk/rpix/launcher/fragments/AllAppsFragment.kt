@@ -166,6 +166,11 @@ class AllAppsFragment(
         setupAdapter(launchers)
     }
 
+    /** The icons were made again, e.g. from another icon pack: every row shows them anew. */
+    fun iconsChanged() {
+        getAdapter()?.iconsChanged()
+    }
+
     /** [space] null when there is no private space, or the launcher may not show it. */
     fun gotPrivateSpace(space: PrivateSpace?) {
         val sorted = space?.copy(apps = space.apps.sortedWith(byTitle))

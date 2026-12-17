@@ -31,6 +31,11 @@ class Config(context: Context) : BaseConfig(context) {
         get() = prefs.getInt(LANDSCAPE_HOME_COLUMN_COUNT, homeColumnCount)
         set(count) = prefs.edit { putInt(LANDSCAPE_HOME_COLUMN_COUNT, count) }
 
+    /** The package of the icon pack whose icons are shown, or empty for the system's icons. */
+    var iconPack: String
+        get() = prefs.getString(ICON_PACK, "")!!
+        set(iconPack) = prefs.edit { putString(ICON_PACK, iconPack) }
+
     /** True once landscape has counts of its own, instead of those of portrait. */
     val hasLandscapeGrid: Boolean
         get() = prefs.contains(LANDSCAPE_HOME_ROW_COUNT) || prefs.contains(LANDSCAPE_HOME_COLUMN_COUNT)
