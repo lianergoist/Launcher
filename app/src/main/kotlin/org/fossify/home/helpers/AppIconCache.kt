@@ -79,7 +79,8 @@ object AppIconCache {
             val info = activities.firstOrNull { it.componentName.className == activityName }
                 ?: activities.firstOrNull()
                 ?: return null
-            info.getBadgedIcon(0).toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            IconPacks.iconFor(context, packageName, info.componentName.className, sizePx) { info.getIcon(0) }
+                ?: info.getBadgedIcon(0).toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         } catch (_: Exception) {
             return null
         }
@@ -101,6 +102,11 @@ object AppIconCache {
             val bitmap = load(appContext, packageName, activityName, sizePx)
             mainHandler.post { callback(bitmap) }
         }
+    }
+
+    /** Forgets every icon, e.g. when another icon pack was chosen. */
+    fun clear() {
+        cache?.evictAll()
     }
 
     /** Forgets the icons of a package, e.g. after it was updated with a new icon. */

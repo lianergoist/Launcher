@@ -85,6 +85,7 @@ import org.fossify.home.helpers.ITEM_TYPE_WIDGET
 import org.fossify.home.helpers.AppChangeMonitor
 import org.fossify.home.helpers.AppSync
 import org.fossify.home.helpers.IconCache
+import org.fossify.home.helpers.IconPacks
 import org.fossify.home.helpers.homeRepository
 import org.fossify.home.helpers.REQUEST_ALLOW_BINDING_WIDGET
 import org.fossify.home.helpers.REQUEST_CONFIGURE_WIDGET
@@ -312,6 +313,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         )
         binding.homeScreenGrid.root.updateColors()
         binding.allAppsFragment.root.onResume()
+        applyIconPackChange()
     }
 
     override fun onStop() {
@@ -653,6 +655,15 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     private fun onAppListChanged() {
         binding.allAppsFragment.root.gotLaunchers(IconCache.launchers)
         binding.widgetsFragment.root.getAppWidgets()
+        binding.homeScreenGrid.root.fetchGridItems()
+        runOnUiThread { applyIconPackChange() }
+    }
+
+    /** Shows the icons again if the icon pack was changed, updated or uninstalled. */
+    private fun applyIconPackChange() {
+        if (!IconPacks.iconsChanged) return
+        IconPacks.iconsChanged = false
+        binding.allAppsFragment.root.iconsChanged()
         binding.homeScreenGrid.root.fetchGridItems()
     }
 

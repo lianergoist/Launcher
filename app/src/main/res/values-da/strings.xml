@@ -20,4 +20,8 @@
     <string name="lock_device_admin_warning">Deaktivering af administratortilladelser vil deaktivere funktionen dobbelttryk for at låse skærmen.</string>
     <string name="show_app_labels">Vis app-navne</string>
     <string name="app_not_available">Appen er ikke tilgængelig lige nu</string>
+    <!-- Icon packs -->
+    <string name="icon_pack">Ikonpakke</string>
+    <string name="system_icons">Systemets ikoner</string>
+    <string name="no_icon_packs">Der er ingen ikonpakker installeret. Fossify Launcher kan bruge ikonpakker lavet til ADW eller Nova Launcher.</string>
 </resources>

@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- Icon packs made for ADW or Nova Launcher can be chosen under Icon pack in the settings. Apps the pack has no icon for get its background, mask and frame, if it has them. Updating or uninstalling the pack is picked up at once ([#22])
+
 ### Changed
 - The app list is now updated when apps are installed, updated or uninstalled, instead of being rebuilt every time you return to the home screen ([#229], [#449])
 - App icons are loaded at the size they are shown and kept in a memory cache with a fixed limit, instead of keeping a full-size copy of every icon ([#229], [#449])
@@ -138,6 +141,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [#5]: https://github.com/FossifyOrg/Launcher/issues/5
 [#6]: https://github.com/FossifyOrg/Launcher/issues/6
+[#22]: https://github.com/FossifyOrg/Launcher/issues/22
 [#44]: https://github.com/FossifyOrg/Launcher/issues/44
 [#51]: https://github.com/FossifyOrg/Launcher/issues/51
 [#55]: https://github.com/FossifyOrg/Launcher/issues/55

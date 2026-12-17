@@ -1,5 +1,6 @@
 package org.fossify.home.helpers
 
+import androidx.core.content.edit
 import android.content.Context
 import org.fossify.commons.helpers.BaseConfig
 import org.fossify.home.R
@@ -20,6 +21,11 @@ class Config(context: Context) : BaseConfig(context) {
     var homeRowCount: Int
         get() = prefs.getInt(HOME_ROW_COUNT, ROW_COUNT)
         set(homeRowCount) = prefs.edit().putInt(HOME_ROW_COUNT, homeRowCount).apply()
+
+    /** The package of the icon pack whose icons are shown, or empty for the system's icons. */
+    var iconPack: String
+        get() = prefs.getString(ICON_PACK, "")!!
+        set(iconPack) = prefs.edit { putString(ICON_PACK, iconPack) }
 
     var drawerColumnCount: Int
         get() = prefs.getInt(DRAWER_COLUMN_COUNT, context.resources.getInteger(R.integer.portrait_column_count))

@@ -6,6 +6,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
+import org.fossify.home.extensions.config
+import org.fossify.home.extensions.isAppInstalled
 
 /**
  * Listens to app installs, updates and uninstalls for the whole process, so that the launcher
@@ -36,6 +38,7 @@ object AppChangeMonitor {
     var listener: Listener? = null
 
     private var registered = false
+    private lateinit var appContext: Context
 
     private val callback = object : LauncherApps.Callback() {
         override fun onPackageAdded(packageName: String, user: UserHandle) {
@@ -49,6 +52,10 @@ object AppChangeMonitor {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
             if (!isCurrentUser(user)) return
             AppIconCache.evict(packageName)
+            if (iconPackTouched(user, setOf(packageName)) && !appContext.isAppInstalled(packageName)) {
+                // the pack is gone: back to the system's icons
+                appContext.config.iconPack = ""
+            }
             listener?.onPackageRemoved(packageName) ?: run { fullRefreshNeeded = true }
         }
 
@@ -73,7 +80,8 @@ object AppChangeMonitor {
 
     fun register(context: Context) {
         if (registered) return
-        val launcherApps = context.applicationContext.getSystemService(LauncherApps::class.java)
+        appContext = context.applicationContext
+        val launcherApps = appContext.getSystemService(LauncherApps::class.java)
         launcherApps.registerCallback(callback, Handler(Looper.getMainLooper()))
         registered = true
     }
@@ -82,7 +90,16 @@ object AppChangeMonitor {
         if (!isCurrentUser(user)) return
         // an update can bring a new icon
         packageNames.forEach { AppIconCache.evict(it) }
+        iconPackTouched(user, packageNames)
         listener?.onPackagesChanged(packageNames) ?: run { fullRefreshNeeded = true }
+    }
+
+    /** True if the chosen icon pack is among [packageNames], whose icons are then read again. */
+    private fun iconPackTouched(user: UserHandle, packageNames: Set<String>): Boolean {
+        val iconPack = appContext.config.iconPack
+        if (iconPack.isEmpty() || iconPack !in packageNames || user != Process.myUserHandle()) return false
+        IconPacks.packChanged()
+        return true
     }
 
     // Work profiles are not supported yet

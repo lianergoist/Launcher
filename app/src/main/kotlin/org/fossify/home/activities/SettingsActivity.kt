@@ -1,5 +1,9 @@
 package org.fossify.home.activities
 
+import org.fossify.home.helpers.IconPackInfo
+import org.fossify.home.helpers.IconPacks
+import org.fossify.commons.helpers.ensureBackgroundThread
+import org.fossify.commons.extensions.toast
 import android.annotation.SuppressLint
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
@@ -57,6 +61,7 @@ class SettingsActivity : SimpleActivity() {
         setupShowHomeAppLabels()
         setupLanguage()
         setupManageHiddenIcons()
+        setupIconPack()
         updateTextColors(binding.settingsHolder)
 
         arrayOf(
@@ -263,6 +268,33 @@ class SettingsActivity : SimpleActivity() {
         binding.settingsLanguageHolder.beVisibleIf(isTiramisuPlus())
         binding.settingsLanguageHolder.setOnClickListener {
             launchChangeAppLanguageIntent()
+        }
+    }
+
+    private fun setupIconPack() {
+        val current = config.iconPack
+        ensureBackgroundThread {
+            val packs = IconPacks.installed(this)
+            val label = packs.firstOrNull { it.packageName == current }?.label ?: getString(R.string.system_icons)
+            runOnUiThread {
+                binding.settingsIconPack.text = label
+                binding.settingsIconPackHolder.setOnClickListener { chooseIconPack(packs) }
+            }
+        }
+    }
+
+    private fun chooseIconPack(packs: List<IconPackInfo>) {
+        if (packs.isEmpty()) {
+            toast(R.string.no_icon_packs)
+            return
+        }
+
+        val choices = listOf(IconPackInfo("", getString(R.string.system_icons))) + packs
+        val items = ArrayList(choices.mapIndexed { index, pack -> RadioItem(index, pack.label, pack.packageName) })
+        val selected = choices.indexOfFirst { it.packageName == config.iconPack }.coerceAtLeast(0)
+        RadioGroupDialog(this, items, selected, R.string.icon_pack) {
+            IconPacks.choose(this, it as String)
+            setupIconPack()
         }
     }
 

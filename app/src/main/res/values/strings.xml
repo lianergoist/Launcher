@@ -24,4 +24,8 @@
         https://github.com/FossifyOrg/Commons/tree/master/commons/src/main/res
     -->
     <string name="app_not_available">This app isn\'t available right now</string>
+    <!-- Icon packs -->
+    <string name="icon_pack">Icon pack</string>
+    <string name="system_icons">System icons</string>
+    <string name="no_icon_packs">No icon packs are installed. Fossify Launcher can use icon packs made for ADW or Nova Launcher.</string>
 </resources>

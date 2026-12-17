@@ -160,6 +160,11 @@ class AllAppsFragment(
         setupAdapter(launchers)
     }
 
+    /** The icons were made again, e.g. from another icon pack: every row shows them anew. */
+    fun iconsChanged() {
+        getAdapter()?.iconsChanged()
+    }
+
     private fun getAdapter() = binding.allAppsGrid.adapter as? LaunchersAdapter
 
     private fun setupAdapter(launchers: List<AppLauncher>) {
