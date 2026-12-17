@@ -61,6 +61,11 @@ import dk.rpix.launcher.extensions.getHomeIconDrawable
 import dk.rpix.launcher.helpers.HomeSnapshot
 import dk.rpix.launcher.helpers.homeRepository
 import dk.rpix.launcher.helpers.ITEM_TYPE_FOLDER
+import dk.rpix.launcher.helpers.CellRect
+import dk.rpix.launcher.helpers.Drop
+import dk.rpix.launcher.helpers.DropPlan
+import dk.rpix.launcher.helpers.DropPlanner
+import dk.rpix.launcher.helpers.Footprint
 import dk.rpix.launcher.helpers.GridLayout
 import dk.rpix.launcher.helpers.ITEM_TYPE_ICON
 import dk.rpix.launcher.helpers.ITEM_TYPE_SHORTCUT
@@ -69,7 +74,6 @@ import dk.rpix.launcher.models.HomeScreenGridItem
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -116,12 +120,45 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     // Built once and reused while nothing they depend on changes, instead of on every frame
     private val folderPreviewCache = HashMap<Long, Pair<String, Drawable?>>()
     private val labelLayoutCache = LruCache<String, StaticLayout>(LABEL_LAYOUT_CACHE_SIZE)
-    private var draggedItem: HomeScreenGridItem? = null
-        set(value) {
-            field = value
-            // a snapshot that came during the drag is shown once the drop is done
-            if (value == null) post { showWaitingItems() }
+    private val drag = DragController(object : DragController.Host {
+        override fun isInsideOpenFolder(x: Int, y: Int) =
+            currentlyOpenFolder?.getDrawingRect()?.contains(x.toFloat(), y.toFloat())
+
+        override fun closeFolder() = this@HomeScreenGrid.closeFolder()
+
+        override fun folderUnder(x: Int, y: Int, item: HomeScreenGridItem): HomeScreenGridItem? {
+            if (!item.isSingleCellType() || item.type == ITEM_TYPE_FOLDER) {
+                return null
+            }
+            val cell = cellUnderDrag() ?: return null
+            return gridItems.firstOrNull {
+                it.type == ITEM_TYPE_FOLDER && it.id != item.id
+                    && it.left == cell.x && it.top == cell.y
+                    // the dragged item's page is where the drag started (always 0 from the
+                    // app drawer), so compare with the page that is shown; the dock is on every page
+                    && (it.docked || pager.isItemOnCurrentPage(it))
+            }
         }
+
+        override fun openFolderFor(folder: HomeScreenGridItem, item: HomeScreenGridItem) {
+            if (
+                folder.toFolder().getItems().count() >= HomeScreenGridItem.FOLDER_MAX_CAPACITY
+                && item.parentId != folder.id
+            ) {
+                performHapticFeedback()
+            } else {
+                openFolder(folder)
+            }
+        }
+
+        override fun movedTo(x: Int, y: Int) = pager.handleItemMovement(x, y)
+
+        // a snapshot that came during the drag is shown once the drop is done
+        override fun dragEnded() {
+            post { showWaitingItems() }
+        }
+    })
+    private val draggedItem get() = drag.item
     private var resizedWidget: HomeScreenGridItem? = null
 
     private val snapshotLoader = Executors.newSingleThreadExecutor { Thread(it, "home-snapshot-loader") }
@@ -144,15 +181,12 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     )
 
     private var currentlyOpenFolder: HomeScreenFolder? = null
-    private var draggingLeftFolderAt: Long? = null
-    private var draggingEnteredNewFolderAt: Long? = null
 
     // apply fake margins at the home screen. Real ones would cause the icons be cut at dragging at screen sides
     var sideMargins = Rect()
 
     private var gridItems = ArrayList<HomeScreenGridItem>()
     private var gridCenters = ArrayList<Point>()
-    private var draggedItemCurrentCoords = Pair(-1, -1)
 
     private val widgets = WidgetController(
         context = context,
@@ -454,7 +488,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
     fun itemDraggingStarted(item: HomeScreenGridItem) {
         val draggedGridItem = currentCopyOf(item)
-        draggedItem = draggedGridItem
+        drag.start(draggedGridItem)
 
         if (draggedGridItem.type == ITEM_TYPE_WIDGET) {
             closeFolder()
@@ -476,87 +510,64 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     }
 
     fun draggedItemMoved(x: Int, y: Int) {
-        if (draggedItem == null) {
-            return
-        }
+        val dragged = draggedItem ?: return
 
-        currentlyOpenFolder?.also { folder ->
-            if (folder.getDrawingRect().contains(x.toFloat(), y.toFloat())) {
-                draggingLeftFolderAt = null
-            } else {
-                draggingLeftFolderAt.also {
-                    if (it == null) {
-                        draggingLeftFolderAt = System.currentTimeMillis()
-                    } else if (System.currentTimeMillis() - it > FOLDER_CLOSE_HOLD_THRESHOLD) {
-                        closeFolder()
-                    }
-                }
+        // a widget is drawn as a picture while it is dragged, its view is hidden meanwhile
+        if (!drag.hasMoved && dragged.type == ITEM_TYPE_WIDGET) {
+            widgets.viewFor(dragged.widgetId)?.apply {
+                buildDrawingCache()
+                dragged.drawable = Bitmap.createBitmap(drawingCache).toDrawable(context.resources)
+                beGone()
             }
         }
 
-        if (
-            draggedItemCurrentCoords.first == -1
-            && draggedItemCurrentCoords.second == -1 && draggedItem != null
-        ) {
-            if (draggedItem!!.type == ITEM_TYPE_WIDGET) {
-                val draggedWidgetView = draggedItem?.let { widgets.viewFor(it.widgetId) }
-                if (draggedWidgetView != null) {
-                    draggedWidgetView.buildDrawingCache()
-                    draggedItem!!.drawable = Bitmap.createBitmap(draggedWidgetView.drawingCache)
-                        .toDrawable(context.resources)
-                    draggedWidgetView.beGone()
-                }
-            }
-        }
-
-        draggedItemCurrentCoords = Pair(x, y)
-
-        if (draggedItem?.type != ITEM_TYPE_FOLDER && draggedItem?.type != ITEM_TYPE_WIDGET) {
-            val center = gridCenters.minBy {
-                abs(it.x - draggedItemCurrentCoords.first + sideMargins.left) + abs(it.y - draggedItemCurrentCoords.second + sideMargins.top)
-            }
-            val coveredCell = getClosestGridCells(center)
-            if (coveredCell != null) {
-                val coveredFolder = gridItems.firstOrNull {
-                    it.type == ITEM_TYPE_FOLDER
-                        && it.left == coveredCell.x && it.top == coveredCell.y
-                        // the dragged item's page is where the drag started (always 0 from the
-                        // app drawer), so compare with the page that is shown; the dock is on every page
-                        && (it.docked || pager.isItemOnCurrentPage(it))
-                }
-
-                if (
-                    coveredFolder != null
-                    && coveredFolder.id != draggedItem?.id
-                    && currentlyOpenFolder == null
-                ) {
-                    draggingEnteredNewFolderAt.also {
-                        if (it == null) {
-                            draggingEnteredNewFolderAt = System.currentTimeMillis()
-                        } else if (System.currentTimeMillis() - it > FOLDER_OPEN_HOLD_THRESHOLD) {
-                            if (
-                                coveredFolder.toFolder().getItems()
-                                    .count() >= HomeScreenGridItem.FOLDER_MAX_CAPACITY
-                                && draggedItem?.parentId != coveredFolder.id
-                            ) {
-                                performHapticFeedback()
-                                draggingEnteredNewFolderAt = null
-                            } else {
-                                openFolder(coveredFolder)
-                            }
-                        }
-                    }
-                } else {
-                    draggingEnteredNewFolderAt = null
-                }
-            } else {
-                draggingEnteredNewFolderAt = null
-            }
-        }
-
-        pager.handleItemMovement(x, y)
+        drag.moveTo(x, y)
         redrawGrid()
     }
+
+    /** The grid cell closest to the finger, or null before the dragged item has moved. */
+    private fun cellUnderDrag(): Point? {
+        if (drag.x == -1 || drag.y == -1 || gridCenters.isEmpty()) {
+            return null
+        }
+        val center = gridCenters.minBy {
+            abs(it.x - drag.x + sideMargins.left) + abs(it.y - drag.y + sideMargins.top)
+        }
+        return getClosestGridCells(center)
+    }
+
+    /** What takes room on the shown page and in the dock, for planning a drop. */
+    private fun shownFootprints() = gridItems.filterVisibleOnCurrentPageOnly().map { it.footprint() }
+
+    private fun HomeScreenGridItem.footprint() = Footprint(
+        id = id,
+        cells = CellRect(left, getDockAdjustedTop(rowCount), right, getDockAdjustedBottom(rowCount)),
+        kind = when (type) {
+            ITEM_TYPE_WIDGET -> Footprint.Kind.WIDGET
+            ITEM_TYPE_FOLDER -> Footprint.Kind.FOLDER
+            else -> Footprint.Kind.ICON
+        },
+        docked = docked,
+        outOfBounds = outOfBounds(),
+        page = page,
+    )
+
+    /** Removes the widgets that no longer fit the grid and are in the way of a drop. */
+    private fun removeStaleWidgets(plan: DropPlan) {
+        plan.staleWidgetIds.forEach { id ->
+            gridItems.firstOrNull { it.id == id }?.let { removeWidget(it) }
+        }
+    }
+
+    /** The cells a dragged widget would take with its center at [cell]. */
+    private fun draggedWidgetCells(cell: Point, widget: HomeScreenGridItem) = DropPlanner.widgetCells(
+        column = cell.x,
+        row = cell.y,
+        width = widget.getWidthInCells(),
+        height = widget.getHeightInCells(),
+        columnCount = columnCount,
+        rowCount = rowCount
+    )
 
     // figure out at which cell was the item dropped, if it is empty
     fun itemDraggingStopped() {
@@ -672,185 +683,98 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
     private fun moveItem() {
         val draggedHomeGridItem = gridItems.firstOrNull { it.id == draggedItem?.id }
-        val center = gridCenters.minBy {
-            abs(it.x - draggedItemCurrentCoords.first + sideMargins.left) + abs(it.y - draggedItemCurrentCoords.second + sideMargins.top)
+        val cell = cellUnderDrag()
+        val plan = if (cell == null) {
+            DropPlan(Drop.Blocked)
+        } else {
+            DropPlanner.forFolder(cell.x, cell.y, rowCount - 1, shownFootprints(), draggedItem?.id)
         }
+        removeStaleWidgets(plan)
 
-        var redrawIcons = false
-        val gridCells = getClosestGridCells(center)
-        if (gridCells != null) {
-            val xIndex = gridCells.x
-            val yIndex = gridCells.y
+        val drop = plan.drop
+        if (drop is Drop.Cell) {
+            draggedHomeGridItem?.apply {
+                val oldPage = page
+                left = drop.column
+                top = drop.row
+                right = drop.column
+                bottom = drop.row
+                page = pager.getCurrentPage()
+                docked = drop.row == rowCount - 1
 
-            // check if the destination cell is empty
-            var isDroppingPositionValid = true
-            val wantedCell = Pair(xIndex, yIndex)
-            // No moving folder into the dock
-            if (draggedHomeGridItem?.type == ITEM_TYPE_FOLDER && yIndex == rowCount - 1) {
-                isDroppingPositionValid = false
-            } else {
-                gridItems.filterVisibleOnCurrentPageOnly().forEach { item ->
-                    for (xCell in item.left..item.right) {
-                        for (
-                        yCell in item.getDockAdjustedTop(rowCount)
-                            .rangeTo(item.getDockAdjustedBottom(rowCount))
-                        ) {
-                            val cell = Pair(xCell, yCell)
-                            val isAnyCellOccupied = wantedCell == cell
-                            if (isAnyCellOccupied) {
-                                if (item.type == ITEM_TYPE_WIDGET && item.outOfBounds()) {
-                                    removeWidget(item)
-                                } else {
-                                    isDroppingPositionValid = false
-                                }
-                                return@forEach
-                            }
-                        }
+                context.homeRepository.updatePosition(this)
+
+                if (page != oldPage && oldPage != 0) {
+                    if (gridItems.none { it.page == oldPage && it.parentId == null }) {
+                        deletePage(oldPage)
                     }
                 }
             }
-
-            if (isDroppingPositionValid) {
-                draggedHomeGridItem?.apply {
-                    val oldPage = page
-                    left = xIndex
-                    top = yIndex
-                    right = xIndex
-                    bottom = yIndex
-                    page = pager.getCurrentPage()
-                    docked = yIndex == rowCount - 1
-
-                    context.homeRepository.updatePosition(this)
-
-                    if (page != oldPage && oldPage != 0) {
-                        if (gridItems.none { it.page == oldPage && it.parentId == null }) {
-                            deletePage(oldPage)
-                        }
-                    }
-                }
-                redrawIcons = true
-            }
         }
 
-        draggedItem = null
-        draggedItemCurrentCoords = Pair(-1, -1)
-        if (redrawIcons) {
-            redrawGrid()
-        }
+        drag.finish()
+        redrawGrid()
     }
 
     private fun addAppIconOrShortcut() {
-        var isDroppingPositionValid = false
-        var potentialParent: HomeScreenGridItem? = null
-        var xIndex: Int? = null
-        var yIndex: Int? = null
-        var redrawIcons = false
-
+        val draggedHomeGridItem = gridItems.firstOrNull { it.id == draggedItem?.id }
         val folder = currentlyOpenFolder
-        if (folder != null && folder.getItemsDrawingRect().contains(
-                (draggedItemCurrentCoords.first).toFloat(),
-                (draggedItemCurrentCoords.second).toFloat()
-            )
-        ) {
-            val centers = folder.getItemsGridCenters()
-            if (centers.isNotEmpty()) {
-                val center = centers.minByOrNull {
-                    abs(it.second - draggedItemCurrentCoords.first + sideMargins.left)
-                        .plus(abs(it.third - draggedItemCurrentCoords.second + sideMargins.top))
-                }
-                xIndex = center?.first ?: 0
-            } else {
-                xIndex = 0
-            }
-
-            isDroppingPositionValid = true
-            potentialParent = folder.item
-            yIndex = 0
-            redrawIcons = true
-        } else {
-            val center = gridCenters.minBy {
-                abs(it.x - draggedItemCurrentCoords.first + sideMargins.left)
-                    .plus(abs(it.y - draggedItemCurrentCoords.second + sideMargins.top))
-            }
-
-            val gridCells = getClosestGridCells(center)
-            if (gridCells != null) {
-                xIndex = gridCells.x
-                yIndex = gridCells.y
-
-                // check if the destination cell is empty or a folder
-                isDroppingPositionValid = true
-                val wantedCell = Pair(xIndex, yIndex)
-                gridItems.filterVisibleOnCurrentPageOnly().filter { it.id != draggedItem?.id }
-                    .forEach { item ->
-                        for (xCell in item.left..item.right) {
-                            for (
-                            yCell in item.getDockAdjustedTop(rowCount)
-                                .rangeTo(item.getDockAdjustedBottom(rowCount))
-                            ) {
-                                val cell = Pair(xCell, yCell)
-                                val isAnyCellOccupied = wantedCell == cell
-                                if (isAnyCellOccupied) {
-                                    if (item.type != ITEM_TYPE_WIDGET && !item.docked) {
-                                        potentialParent = item
-                                    } else {
-                                        if (item.type == ITEM_TYPE_WIDGET && item.outOfBounds()) {
-                                            removeWidget(item)
-                                        } else {
-                                            isDroppingPositionValid = false
-                                        }
-                                    }
-                                    return@forEach
-                                }
-                            }
-                        }
-                    }
-            }
+        if (folder != null && folder.getItemsDrawingRect().contains(drag.x.toFloat(), drag.y.toFloat())) {
+            // into the open folder, at the place closest to the finger
+            val xIndex = folder.getItemsGridCenters().minByOrNull {
+                abs(it.second - drag.x + sideMargins.left) + abs(it.third - drag.y + sideMargins.top)
+            }?.first ?: 0
+            addAppIconOrShortcut(draggedHomeGridItem, xIndex, 0, folder.item.id, toFolderEnd = false)
+            return
         }
 
-        if (isDroppingPositionValid) {
-            val draggedHomeGridItem = gridItems.firstOrNull { it.id == draggedItem?.id }
-
-            if (potentialParent != null) {
-                if (potentialParent.type == ITEM_TYPE_FOLDER) {
-                    addAppIconOrShortcut(
-                        draggedHomeGridItem,
-                        xIndex!!,
-                        yIndex!!,
-                        potentialParent.id,
-                        toFolderEnd = potentialParent != currentlyOpenFolder?.item
-                    )
-                } else {
-                    val parentItem = potentialParent.copy(
-                        type = ITEM_TYPE_FOLDER,
-                        id = null,
-                        title = resources.getString(org.fossify.commons.R.string.folder)
-                    )
-                    context.homeRepository.insert(parentItem) { folder ->
-                        val newId = folder.id!!
-                        potentialParent.apply {
-                            parentId = newId
-                            left = 0
-                            context.homeRepository.updatePosition(this)
-                        }
-                        gridItems.add(folder)
-                        addAppIconOrShortcut(draggedHomeGridItem, xIndex!!, yIndex!!, newId)
-                    }
-                }
-                return
-            } else {
-                addAppIconOrShortcut(draggedHomeGridItem, xIndex!!, yIndex!!)
-                return
-            }
+        val cell = cellUnderDrag()
+        val plan = if (cell == null) {
+            DropPlan(Drop.Blocked)
         } else {
-            performHapticFeedback()
-            redrawIcons = true
+            DropPlanner.forIcon(cell.x, cell.y, shownFootprints(), draggedItem?.id)
         }
+        removeStaleWidgets(plan)
 
-        draggedItem = null
-        draggedItemCurrentCoords = Pair(-1, -1)
-        if (redrawIcons) {
-            redrawGrid()
+        when (val drop = plan.drop) {
+            is Drop.Cell -> addAppIconOrShortcut(draggedHomeGridItem, drop.column, drop.row)
+            is Drop.Onto -> if (drop.targetIsFolder) {
+                addAppIconOrShortcut(
+                    draggedHomeGridItem,
+                    drop.column,
+                    drop.row,
+                    drop.targetId,
+                    toFolderEnd = drop.targetId != currentlyOpenFolder?.item?.id
+                )
+            } else {
+                makeFolder(drop, draggedHomeGridItem)
+            }
+
+            else -> {
+                performHapticFeedback()
+                drag.finish()
+                redrawGrid()
+            }
+        }
+    }
+
+    /** Puts the dragged app and the app it was dropped onto into a new folder. */
+    private fun makeFolder(drop: Drop.Onto, draggedHomeGridItem: HomeScreenGridItem?) {
+        val target = gridItems.firstOrNull { it.id == drop.targetId } ?: return drag.finish()
+        val parentItem = target.copy(
+            type = ITEM_TYPE_FOLDER,
+            id = null,
+            title = resources.getString(org.fossify.commons.R.string.folder)
+        )
+        context.homeRepository.insert(parentItem) { folder ->
+            val newId = folder.id!!
+            target.apply {
+                parentId = newId
+                left = 0
+                context.homeRepository.updatePosition(this)
+            }
+            gridItems.add(folder)
+            addAppIconOrShortcut(draggedHomeGridItem, drop.column, drop.row, newId)
         }
     }
 
@@ -865,8 +789,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             gridItems.firstOrNull { it.id == newParentId }?.also {
                 if (it.toFolder().getItems().count() >= HomeScreenGridItem.FOLDER_MAX_CAPACITY) {
                     performHapticFeedback()
-                    draggedItem = null
-                    draggedItemCurrentCoords = Pair(-1, -1)
+                    drag.finish()
                     redrawGrid()
                     return
                 }
@@ -1030,8 +953,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             }
         }
 
-        draggedItem = null
-        draggedItemCurrentCoords = Pair(-1, -1)
+        drag.finish()
         redrawGrid()
     }
 
@@ -1045,98 +967,71 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     }
 
     private fun addWidget() {
-        val center = gridCenters.minBy {
-            abs(it.x - draggedItemCurrentCoords.first + sideMargins.left) + abs(it.y - draggedItemCurrentCoords.second + sideMargins.top)
+        val dragged = draggedItem ?: return
+        val cell = cellUnderDrag()
+        val plan = if (cell == null) {
+            DropPlan(Drop.Blocked)
+        } else {
+            DropPlanner.forWidget(draggedWidgetCells(cell, dragged), shownFootprints(), dragged.id)
         }
-
-        val gridCells = getClosestGridCells(center)
-        if (gridCells != null) {
-            val widgetRect = getWidgetOccupiedRect(gridCells)
-            val widgetTargetCells = ArrayList<Pair<Int, Int>>()
-            for (xCell in widgetRect.left..widgetRect.right) {
-                for (yCell in widgetRect.top..widgetRect.bottom) {
-                    widgetTargetCells.add(Pair(xCell, yCell))
-                }
+        removeStaleWidgets(plan)
+        val drop = plan.drop
+        if (drop is Drop.Area) {
+            val widgetRect = drop.cells
+            val widgetItem = dragged.copy()
+            val oldPage = widgetItem.page
+            widgetItem.apply {
+                left = widgetRect.left
+                top = widgetRect.top
+                right = widgetRect.right
+                bottom = widgetRect.bottom
+                page = pager.getCurrentPage()
             }
 
-            var areAllCellsEmpty = true
-            gridItems.filterVisibleOnCurrentPageOnly().filter { it.id != draggedItem?.id }
-                .forEach { item ->
-                    for (xCell in item.left..item.right) {
-                        for (yCell in item.getDockAdjustedTop(rowCount)
-                            .rangeTo(item.getDockAdjustedBottom(rowCount))
-                        ) {
-                            val cell = Pair(xCell, yCell)
-                            val isAnyCellOccupied = widgetTargetCells.contains(cell)
-                            if (isAnyCellOccupied) {
-                                if (item.type == ITEM_TYPE_WIDGET && item.outOfBounds()) {
-                                    removeWidget(item)
-                                } else {
-                                    areAllCellsEmpty = false
-                                    return@forEach
-                                }
-                            }
-                        }
+            // store the new widget at creating it, else just move the existing one
+            if (widgetItem.id == null) {
+                context.homeRepository.insert(widgetItem) { bindWidget(it) }
+            } else {
+                context.homeRepository.updatePosition(
+                    widgetItem,
+                    page = pager.getCurrentPage(),
+                    docked = false,
+                    parentId = null
+                )
+                val widgetView = widgets.viewFor(widgetItem.widgetId)
+                if (widgetView != null && !widgetItem.outOfBounds()) {
+                    post {
+                        val widgetPos = calculateWidgetPos(widgetItem.getTopLeft(rowCount))
+                        widgetView.x = widgetPos.x.toFloat()
+                        widgetView.y = widgetPos.y.toFloat()
+                        widgetView.beVisible()
                     }
                 }
 
-            if (areAllCellsEmpty) {
-                val widgetItem = draggedItem!!.copy()
-                val oldPage = widgetItem.page
-                widgetItem.apply {
-                    left = widgetRect.left
-                    top = widgetRect.top
-                    right = widgetRect.right
-                    bottom = widgetRect.bottom
+                gridItems.firstOrNull { it.id == widgetItem.id }?.apply {
+                    left = widgetItem.left
+                    right = widgetItem.right
+                    top = widgetItem.top
+                    bottom = widgetItem.bottom
                     page = pager.getCurrentPage()
                 }
 
-                // store the new widget at creating it, else just move the existing one
-                if (widgetItem.id == null) {
-                    context.homeRepository.insert(widgetItem) { bindWidget(it) }
-                } else {
-                    context.homeRepository.updatePosition(
-                        widgetItem,
-                        page = pager.getCurrentPage(),
-                        docked = false,
-                        parentId = null
-                    )
-                    val widgetView = widgets.viewFor(widgetItem.widgetId)
-                    if (widgetView != null && !widgetItem.outOfBounds()) {
-                        post {
-                            val widgetPos = calculateWidgetPos(widgetItem.getTopLeft(rowCount))
-                            widgetView.x = widgetPos.x.toFloat()
-                            widgetView.y = widgetPos.y.toFloat()
-                            widgetView.beVisible()
-                        }
-                    }
-
-                    gridItems.firstOrNull { it.id == widgetItem.id }?.apply {
-                        left = widgetItem.left
-                        right = widgetItem.right
-                        top = widgetItem.top
-                        bottom = widgetItem.bottom
-                        page = pager.getCurrentPage()
-                    }
-
-                    if (widgetItem.page != oldPage && oldPage != 0) {
-                        if (gridItems.none { it.page == oldPage && it.parentId == null }) {
-                            deletePage(oldPage)
-                        }
+                if (widgetItem.page != oldPage && oldPage != 0) {
+                    if (gridItems.none { it.page == oldPage && it.parentId == null }) {
+                        deletePage(oldPage)
                     }
                 }
-            } else {
-                performHapticFeedback()
-                draggedItem?.let { widgets.viewFor(it.widgetId) }?.apply {
-                    post {
-                        beVisible()
-                    }
+            }
+        } else {
+            performHapticFeedback()
+            widgets.viewFor(dragged.widgetId)?.apply {
+                post {
+                    beVisible()
                 }
             }
         }
 
-        draggedItem = null
-        draggedItemCurrentCoords = Pair(-1, -1)
+        drag.finish()
         redrawGrid()
     }
 
@@ -1410,16 +1305,16 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             }
         }
 
-        if (draggedItem != null && draggedItemCurrentCoords.first != -1 && draggedItemCurrentCoords.second != -1) {
+        if (drag.hasMoved) {
             if (draggedItem!!.isSingleCellType()) {
                 if (folder != null && folder.getItemsDrawingRect().contains(
-                        (draggedItemCurrentCoords.first).toFloat(),
-                        (draggedItemCurrentCoords.second).toFloat()
+                        (drag.x).toFloat(),
+                        (drag.y).toFloat()
                     )
                 ) {
 
                     val center = folder.getItemsGridCenters().minBy {
-                        abs(it.second - draggedItemCurrentCoords.first + sideMargins.left) + abs(it.third - draggedItemCurrentCoords.second + sideMargins.top)
+                        abs(it.second - drag.x + sideMargins.left) + abs(it.third - drag.y + sideMargins.top)
                     }
                     val cellSize = folder.getCellSize()
 
@@ -1434,11 +1329,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                     )
                 } else {
                     // draw a circle under the current cell
-                    val center = gridCenters.minBy {
-                        abs(it.x - draggedItemCurrentCoords.first + sideMargins.left) + abs(it.y - draggedItemCurrentCoords.second + sideMargins.top)
-                    }
-
-                    val gridCells = getClosestGridCells(center)
+                    val gridCells = cellUnderDrag()
                     if (gridCells != null) {
                         cells[gridCells]?.let { cell ->
                             val shadowX = cell.left + iconMargin + iconSize / 2f + sideMargins.left
@@ -1456,8 +1347,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 }
 
                 // show the app icon itself at dragging, move it above the finger a bit to make it visible
-                val drawableX = (draggedItemCurrentCoords.first - iconSize / 1.5f).toInt()
-                val drawableY = (draggedItemCurrentCoords.second - iconSize / 1.2f).toInt()
+                val drawableX = (drag.x - iconSize / 1.5f).toInt()
+                val drawableY = (drag.y - iconSize / 1.2f).toInt()
                 val newDrawable = if (draggedItem?.type == ITEM_TYPE_FOLDER) {
                     draggedItem!!.toFolder().generateDrawable()
                 } else {
@@ -1472,13 +1363,9 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 newDrawable?.draw(canvas)
             } else if (draggedItem!!.type == ITEM_TYPE_WIDGET) {
                 run {
-                    val center = gridCenters.minBy {
-                        abs(it.x - draggedItemCurrentCoords.first + sideMargins.left) + abs(it.y - draggedItemCurrentCoords.second + sideMargins.top)
-                    }
-
-                    val gridCells = getClosestGridCells(center)
+                    val gridCells = cellUnderDrag()
                     if (gridCells != null) {
-                        val widgetRect = getWidgetOccupiedRect(gridCells)
+                        val widgetRect = draggedWidgetCells(gridCells, draggedItem!!)
                         val widgetPos = calculateWidgetPos(Point(widgetRect.left, widgetRect.top))
                         val leftSide = widgetPos.x.toFloat()
                         val topSide = widgetPos.y.toFloat()
@@ -1499,9 +1386,9 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                     draggedItem!!.drawable?.also { drawable ->
                         val aspectRatio = drawable.minimumHeight / drawable.minimumWidth.toFloat()
                         val drawableX =
-                            (draggedItemCurrentCoords.first - drawable.minimumWidth / 2f).toInt()
+                            (drag.x - drawable.minimumWidth / 2f).toInt()
                         val drawableY =
-                            (draggedItemCurrentCoords.second - drawable.minimumHeight / 3f).toInt()
+                            (drag.y - drawable.minimumHeight / 3f).toInt()
                         val drawableWidth =
                             draggedItem!!.getWidthInCells() * cellWidth - baseIconMargin * (draggedItem!!.getWidthInCells() - 1)
                         drawable.setBounds(
@@ -1585,36 +1472,6 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             clickableLeft + iconSize + 2 * iconMargin,
             clickableTop + iconSize + 2 * iconMargin + additionalHeight
         )
-    }
-
-    // drag the center of the widget, not the top left corner
-    private fun getWidgetOccupiedRect(item: Point): Rect {
-        val left = item.x - floor((draggedItem!!.getWidthInCells() - 1) / 2.0).toInt()
-        val rect = Rect(
-            left,
-            item.y,
-            left + draggedItem!!.getWidthInCells() - 1,
-            item.y + draggedItem!!.getHeightInCells() - 1
-        )
-        if (rect.left < 0) {
-            rect.right -= rect.left
-            rect.left = 0
-        } else if (rect.right > columnCount - 1) {
-            val diff = rect.right - columnCount + 1
-            rect.right -= diff
-            rect.left -= diff
-        }
-
-        if (rect.top < 0) {
-            rect.bottom -= rect.top
-            rect.top = 0
-        } else if (rect.bottom > rowCount - 2) {
-            val diff = rect.bottom - rowCount + 2
-            rect.bottom -= diff
-            rect.top -= diff
-        }
-
-        return rect
     }
 
     fun isClickingGridItem(x: Int, y: Int): HomeScreenGridItem? {
