@@ -43,7 +43,6 @@ import androidx.core.view.WindowInsetsCompat.Type
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
 import com.google.android.material.math.MathUtils
-import kotlinx.collections.immutable.toImmutableList
 import org.fossify.commons.extensions.adjustAlpha
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beVisible
@@ -52,7 +51,6 @@ import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.performHapticFeedback
 import org.fossify.commons.helpers.FontHelper
-import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.isSPlus
 import dk.rpix.launcher.R
 import dk.rpix.launcher.activities.MainActivity
@@ -60,7 +58,7 @@ import dk.rpix.launcher.databinding.HomeScreenGridBinding
 import dk.rpix.launcher.extensions.config
 import dk.rpix.launcher.extensions.getDrawableForPackageName
 import dk.rpix.launcher.extensions.getHomeIconDrawable
-import dk.rpix.launcher.extensions.homeScreenGridItemsDB
+import dk.rpix.launcher.helpers.homeRepository
 import dk.rpix.launcher.helpers.ITEM_TYPE_FOLDER
 import dk.rpix.launcher.helpers.GridLayout
 import dk.rpix.launcher.helpers.ITEM_TYPE_ICON
@@ -242,28 +240,32 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     }
 
     fun fetchGridItems() {
-        ensureBackgroundThread {
+        // the items and their icons are loaded on the database thread, after every write asked
+        // for before, and the new list replaces the old one on the UI thread, never while it draws
+        context.homeRepository.read({
             val providers = appWidgetManager.installedProviders
-            gridItems = context.homeScreenGridItemsDB.getAllItems() as ArrayList<HomeScreenGridItem>
-            gridItems.toImmutableList().forEach { item ->
+            val items = getAllItems()
+            items.forEach { item ->
                 if (item.type == ITEM_TYPE_ICON) {
                     item.drawable = context.getHomeIconDrawable(item.packageName, item.activityName)
-                } else if (item.type == ITEM_TYPE_FOLDER) {
-                    item.drawable = item.toFolder().generateDrawable()
                 } else if (item.type == ITEM_TYPE_SHORTCUT) {
                     if (item.icon != null) {
                         item.drawable = item.icon?.toDrawable(context.resources)
                     } else {
-                        ensureBackgroundThread {
-                            context.homeScreenGridItemsDB.deleteById(item.id!!)
-                        }
+                        deleteById(item.id!!)
                     }
                 }
 
                 item.providerInfo =
                     providers.firstOrNull { it.provider.className == item.className }
             }
-
+            items
+        }) { items ->
+            gridItems = ArrayList(items)
+            // a folder's icon is built from its apps, so only once they are all in the list
+            gridItems.filter { it.type == ITEM_TYPE_FOLDER }.forEach { folder ->
+                folder.drawable = folder.toFolder().generateDrawable()
+            }
             redrawGrid()
         }
     }
@@ -324,66 +326,56 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         folderBackgroundPaint.color = context.getProperBackgroundColor()
     }
 
-    fun removeAppIcon(item: HomeScreenGridItem) {
-        ensureBackgroundThread {
-            removeItemFromHomeScreen(item)
-            post {
-                removeView(widgetViews.firstOrNull { it.tag == item.widgetId })
-            }
+    // The functions that change gridItems run on the UI thread; the database work goes to the
+    // queue of HomeRepository, in the same order
 
-            gridItems.removeIf { it.id == item.id }
-            if (pager.isOutsideOfPageRange()) {
-                post {
-                    prevPage()
-                }
+    fun removeAppIcon(item: HomeScreenGridItem) {
+        removeItemFromHomeScreen(item)
+        removeView(widgetViews.firstOrNull { it.tag == item.widgetId })
+
+        gridItems.removeIf { it.id == item.id }
+        if (pager.isOutsideOfPageRange()) {
+            post {
+                prevPage()
             }
-            redrawGrid()
         }
+        redrawGrid()
     }
 
     fun removeWidget(item: HomeScreenGridItem) {
-        ensureBackgroundThread {
-            removeItemFromHomeScreen(item)
-            post {
-                removeView(widgetViews.firstOrNull { it.tag == item.widgetId })
-                widgetViews.removeIf { it.tag == item.widgetId }
-            }
-            gridItems.removeIf { it.id == item.id }
-        }
+        removeItemFromHomeScreen(item)
+        removeView(widgetViews.firstOrNull { it.tag == item.widgetId })
+        widgetViews.removeIf { it.tag == item.widgetId }
+        gridItems.removeIf { it.id == item.id }
     }
 
     private fun removeItemFromHomeScreen(item: HomeScreenGridItem) {
-        ensureBackgroundThread {
-            if (item.id != null) {
-                context.homeScreenGridItemsDB.deleteById(item.id!!)
-                if (item.parentId != null) {
-                    gridItems
-                        .filter {
-                            it.parentId == item.parentId && it.left > item.left && it.id != item.id
-                        }
-                        .forEach {
-                            it.left -= 1
-                        }
+        val id = item.id
+        val parentId = item.parentId
+        val left = item.left
+        if (id != null) {
+            context.homeRepository.write { deleteById(id) }
+            if (parentId != null) {
+                gridItems
+                    .filter { it.parentId == parentId && it.left > left && it.id != id }
+                    .forEach { it.left -= 1 }
 
-                    context.homeScreenGridItemsDB.shiftFolderItems(
-                        folderId = item.parentId!!,
-                        shiftFrom = item.left,
-                        shiftBy = -1,
-                        excludingId = item.id
-                    )
+                context.homeRepository.write {
+                    shiftFolderItems(folderId = parentId, shiftFrom = left, shiftBy = -1, excludingId = id)
                 }
             }
+        }
 
-            if (item.type == ITEM_TYPE_WIDGET) {
-                appWidgetHost.deleteAppWidgetId(item.widgetId)
-            }
+        if (item.type == ITEM_TYPE_WIDGET) {
+            val widgetId = item.widgetId
+            context.homeRepository.write { appWidgetHost.deleteAppWidgetId(widgetId) }
+        }
 
-            if (
-                item.page != 0 && gridItems
-                    .none { it.page == item.page && it.id != item.id && it.parentId == null }
-            ) {
-                deletePage(item.page)
-            }
+        if (
+            item.page != 0 && gridItems
+                .none { it.page == item.page && it.id != id && it.parentId == null }
+        ) {
+            deletePage(item.page)
         }
     }
 
@@ -577,18 +569,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                         }
                     }
 
-                ensureBackgroundThread {
-                    context.homeScreenGridItemsDB.updateItemPosition(
-                        left = item.left,
-                        top = item.top,
-                        right = item.right,
-                        bottom = item.bottom,
-                        page = item.page,
-                        docked = false,
-                        parentId = null,
-                        id = item.id!!
-                    )
-                }
+                context.homeRepository.updatePosition(item, docked = false, parentId = null)
             }
 
             widgetView.ignoreTouches = true
@@ -662,22 +643,11 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                     page = pager.getCurrentPage()
                     docked = yIndex == rowCount - 1
 
-                    ensureBackgroundThread {
-                        context.homeScreenGridItemsDB.updateItemPosition(
-                            left = left,
-                            top = top,
-                            right = right,
-                            bottom = bottom,
-                            page = page,
-                            docked = docked,
-                            parentId = parentId,
-                            id = id!!
-                        )
+                    context.homeRepository.updatePosition(this)
 
-                        if (page != oldPage && oldPage != 0) {
-                            if (gridItems.none { it.page == oldPage && it.parentId == null }) {
-                                deletePage(oldPage)
-                            }
+                    if (page != oldPage && oldPage != 0) {
+                        if (gridItems.none { it.page == oldPage && it.parentId == null }) {
+                            deletePage(oldPage)
                         }
                     }
                 }
@@ -779,27 +749,15 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                         id = null,
                         title = resources.getString(org.fossify.commons.R.string.folder)
                     )
-                    ensureBackgroundThread {
-                        val newId = context.homeScreenGridItemsDB.insert(parentItem)
-                        parentItem.id = newId
+                    context.homeRepository.insert(parentItem) { folder ->
+                        val newId = folder.id!!
                         potentialParent.apply {
                             parentId = newId
                             left = 0
-                            context.homeScreenGridItemsDB.updateItemPosition(
-                                left = left,
-                                top = top,
-                                right = right,
-                                bottom = bottom,
-                                page = page,
-                                docked = docked,
-                                parentId = newId,
-                                id = id!!
-                            )
+                            context.homeRepository.updatePosition(this)
                         }
-                        (context as? MainActivity)?.runOnUiThread {
-                            gridItems.add(parentItem)
-                            addAppIconOrShortcut(draggedHomeGridItem, xIndex!!, yIndex!!, newId)
-                        }
+                        gridItems.add(folder)
+                        addAppIconOrShortcut(draggedHomeGridItem, xIndex!!, yIndex!!, newId)
                     }
                 }
                 return
@@ -885,56 +843,49 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                     false
                 }
 
-                ensureBackgroundThread {
-                    context.homeScreenGridItemsDB.updateItemPosition(
-                        left = left,
-                        top = top,
-                        right = right,
-                        bottom = bottom,
-                        page = page,
-                        docked = docked,
-                        parentId = newParentId,
-                        id = id!!
-                    )
-                    if (deleteOldParent && oldParentId != null) {
-                        context.homeScreenGridItemsDB.deleteById(oldParentId)
-                    } else if (
-                        oldParentId != null
-                        && gridItems.none { it.parentId == oldParentId && it.left == oldLeft }
-                    ) {
-                        gridItems
-                            .filter {
-                                it.parentId == oldParentId && it.left > oldLeft && it.id != id
-                            }
-                            .forEach {
-                                it.left -= 1
-                            }
-                        context.homeScreenGridItemsDB.shiftFolderItems(oldParentId, oldLeft, -1, id)
-                    }
+                val itemId = id!!
+                val newLeft = left
+                context.homeRepository.updatePosition(this, parentId = newParentId)
+                if (deleteOldParent && oldParentId != null) {
+                    context.homeRepository.write { deleteById(oldParentId) }
+                } else if (
+                    oldParentId != null
+                    && gridItems.none { it.parentId == oldParentId && it.left == oldLeft }
+                ) {
+                    gridItems
+                        .filter {
+                            it.parentId == oldParentId && it.left > oldLeft && it.id != itemId
+                        }
+                        .forEach {
+                            it.left -= 1
+                        }
+                    context.homeRepository.write { shiftFolderItems(oldParentId, oldLeft, -1, itemId) }
+                }
 
-                    if (
-                        newParentId != null
-                        && gridItems.any { it.parentId == newParentId && it.left == left }
-                        && (newParentId != oldParentId || left != oldLeft)
-                    ) {
-                        gridItems
-                            .filter { it.parentId == newParentId && it.left >= left && it.id != id }
-                            .forEach {
-                                it.left += 1
-                            }
+                if (
+                    newParentId != null
+                    && gridItems.any { it.parentId == newParentId && it.left == newLeft }
+                    && (newParentId != oldParentId || newLeft != oldLeft)
+                ) {
+                    gridItems
+                        .filter { it.parentId == newParentId && it.left >= newLeft && it.id != itemId }
+                        .forEach {
+                            it.left += 1
+                        }
 
-                        context.homeScreenGridItemsDB.shiftFolderItems(
+                    context.homeRepository.write {
+                        shiftFolderItems(
                             folderId = newParentId,
-                            shiftFrom = left - 1,
+                            shiftFrom = newLeft - 1,
                             shiftBy = +1,
-                            excludingId = id
+                            excludingId = itemId
                         )
                     }
+                }
 
-                    if (page != oldPage && oldPage != 0) {
-                        if (gridItems.none { it.page == oldPage && it.parentId == null }) {
-                            deletePage(oldPage)
-                        }
+                if (page != oldPage && oldPage != 0) {
+                    if (gridItems.none { it.page == oldPage && it.parentId == null }) {
+                        deletePage(oldPage)
                     }
                 }
             }
@@ -976,30 +927,28 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                             it.left += 1
                         }
 
-                    context.homeScreenGridItemsDB.shiftFolderItems(
-                        folderId = newParentId,
-                        shiftFrom = newItem.left - 1,
-                        shiftBy = +1,
-                        excludingId = newItem.id
-                    )
+                    val shiftFrom = newItem.left - 1
+                    val newItemId = newItem.id
+                    context.homeRepository.write {
+                        shiftFolderItems(
+                            folderId = newParentId,
+                            shiftFrom = shiftFrom,
+                            shiftBy = +1,
+                            excludingId = newItemId
+                        )
+                    }
                 }
             }
 
             if (newHomeScreenGridItem.type == ITEM_TYPE_ICON) {
-                ensureBackgroundThread {
-                    storeAndShowGridItem(newHomeScreenGridItem)
-                    finalizeFolderOrder(newHomeScreenGridItem)
-                }
+                storeAndShowGridItem(newHomeScreenGridItem, ::finalizeFolderOrder)
             } else if (newHomeScreenGridItem.type == ITEM_TYPE_SHORTCUT) {
                 (context as? MainActivity)?.handleShorcutCreation(newHomeScreenGridItem.activityInfo!!) { shortcutId, label, icon ->
-                    ensureBackgroundThread {
-                        newHomeScreenGridItem.shortcutId = shortcutId
-                        newHomeScreenGridItem.title = label
-                        newHomeScreenGridItem.icon = icon.toBitmap()
-                        newHomeScreenGridItem.drawable = icon
-                        storeAndShowGridItem(newHomeScreenGridItem)
-                        finalizeFolderOrder(newHomeScreenGridItem)
-                    }
+                    newHomeScreenGridItem.shortcutId = shortcutId
+                    newHomeScreenGridItem.title = label
+                    newHomeScreenGridItem.icon = icon.toBitmap()
+                    newHomeScreenGridItem.drawable = icon
+                    storeAndShowGridItem(newHomeScreenGridItem, ::finalizeFolderOrder)
                 }
             }
         }
@@ -1009,11 +958,13 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         redrawGrid()
     }
 
-    fun storeAndShowGridItem(item: HomeScreenGridItem) {
-        val newId = context.homeScreenGridItemsDB.insert(item)
-        item.id = newId
-        gridItems.add(item)
-        redrawGrid()
+    /** Stores a new item and shows it once it has an ID; [onStored] then runs on the UI thread. Can be called from any thread. */
+    fun storeAndShowGridItem(item: HomeScreenGridItem, onStored: (HomeScreenGridItem) -> Unit = {}) {
+        context.homeRepository.insert(item) { storedItem ->
+            gridItems.add(storedItem)
+            onStored(storedItem)
+            redrawGrid()
+        }
     }
 
     private fun addWidget() {
@@ -1063,48 +1014,37 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                     page = pager.getCurrentPage()
                 }
 
-                ensureBackgroundThread {
-                    // store the new widget at creating it, else just move the existing one
-                    if (widgetItem.id == null) {
-                        val itemId = context.homeScreenGridItemsDB.insert(widgetItem)
-                        widgetItem.id = itemId
+                // store the new widget at creating it, else just move the existing one
+                if (widgetItem.id == null) {
+                    context.homeRepository.insert(widgetItem) { bindWidget(it) }
+                } else {
+                    context.homeRepository.updatePosition(
+                        widgetItem,
+                        page = pager.getCurrentPage(),
+                        docked = false,
+                        parentId = null
+                    )
+                    val widgetView = widgetViews.firstOrNull { it.tag == widgetItem.widgetId }
+                    if (widgetView != null && !widgetItem.outOfBounds()) {
                         post {
-                            bindWidget(widgetItem)
+                            val widgetPos = calculateWidgetPos(widgetItem.getTopLeft(rowCount))
+                            widgetView.x = widgetPos.x.toFloat()
+                            widgetView.y = widgetPos.y.toFloat()
+                            widgetView.beVisible()
                         }
-                    } else {
-                        context.homeScreenGridItemsDB.updateItemPosition(
-                            widgetItem.left,
-                            widgetItem.top,
-                            widgetItem.right,
-                            widgetItem.bottom,
-                            pager.getCurrentPage(),
-                            false,
-                            null,
-                            widgetItem.id!!
-                        )
-                        val widgetView = widgetViews.firstOrNull { it.tag == widgetItem.widgetId }
-                        if (widgetView != null && !widgetItem.outOfBounds()) {
-                            post {
-                                val widgetPos = calculateWidgetPos(widgetItem.getTopLeft(rowCount))
-                                widgetView.x = widgetPos.x.toFloat()
-                                widgetView.y = widgetPos.y.toFloat()
-                                widgetView.beVisible()
-                            }
-                        }
+                    }
 
-                        gridItems.firstOrNull { it.id == widgetItem.id }?.apply {
-                            left = widgetItem.left
-                            right = widgetItem.right
-                            top = widgetItem.top
-                            bottom = widgetItem.bottom
-                            page = pager.getCurrentPage()
-                        }
+                    gridItems.firstOrNull { it.id == widgetItem.id }?.apply {
+                        left = widgetItem.left
+                        right = widgetItem.right
+                        top = widgetItem.top
+                        bottom = widgetItem.bottom
+                        page = pager.getCurrentPage()
+                    }
 
-
-                        if (widgetItem.page != oldPage && oldPage != 0) {
-                            if (gridItems.none { it.page == oldPage && it.parentId == null }) {
-                                deletePage(oldPage)
-                            }
+                    if (widgetItem.page != oldPage && oldPage != 0) {
+                        if (gridItems.none { it.page == oldPage && it.parentId == null }) {
+                            deletePage(oldPage)
                         }
                     }
                 }
@@ -1134,9 +1074,9 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 .firstOrNull { it.provider.className == item.className }
         if (appWidgetProviderInfo != null) {
             item.widgetId = appWidgetHost.allocateAppWidgetId()
-            ensureBackgroundThread {
-                context.homeScreenGridItemsDB.updateWidgetId(item.widgetId, item.id!!)
-            }
+            val widgetId = item.widgetId
+            val itemId = item.id!!
+            context.homeRepository.write { updateWidgetId(widgetId, itemId) }
 
             activity.handleWidgetBinding(
                 appWidgetManager = appWidgetManager,
@@ -1848,7 +1788,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         gridItems.filter { it.page > page }.forEach {
             it.page -= 1
         }
-        context.homeScreenGridItemsDB.shiftPage(page, -1)
+        context.homeRepository.write { shiftPage(page, -1) }
 
         if (pager.isOutsideOfPageRange()) {
             post {
