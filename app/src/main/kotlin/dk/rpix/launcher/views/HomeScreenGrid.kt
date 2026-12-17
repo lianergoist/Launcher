@@ -56,6 +56,7 @@ import dk.rpix.launcher.R
 import dk.rpix.launcher.activities.MainActivity
 import dk.rpix.launcher.databinding.HomeScreenGridBinding
 import dk.rpix.launcher.extensions.config
+import dk.rpix.launcher.extensions.homeGrid
 import dk.rpix.launcher.extensions.getDrawableForPackageName
 import dk.rpix.launcher.extensions.getHomeIconDrawable
 import dk.rpix.launcher.helpers.HomeSnapshot
@@ -87,8 +88,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     constructor(context: Context, attrs: AttributeSet) : this(context, attrs, 0)
 
     private lateinit var binding: HomeScreenGridBinding
-    private var columnCount = context.config.homeColumnCount
-    private var rowCount = context.config.homeRowCount
+    private var columnCount = context.homeGrid.columns
+    private var rowCount = context.homeGrid.rows
     private var pageIndicatorsYPos = 0
     private val cells = mutableMapOf<Point, Rect>()
     private var dockCellY = 0
@@ -1724,7 +1725,9 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 )
 
                 if (item.id != draggedItem?.id && item.title.isNotEmpty() && context.config.showHomeAppLabels) {
-                    val textX = cell.left.toFloat() + labelSideMargin
+                    // the label may use the whole column, but is centred under the icon: a cell
+                    // that is wider than tall, e.g. in landscape, is narrowed to a square
+                    val textX = cell.centerX() - cellWidth / 2f + labelSideMargin
                     val textY = cell.top.toFloat() + iconSize + iconMargin + labelSideMargin
                     val textPaintToUse = if (item.parentId == null) {
                         textPaint

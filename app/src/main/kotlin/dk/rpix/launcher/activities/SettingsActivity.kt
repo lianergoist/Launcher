@@ -5,6 +5,8 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
+import android.widget.TextView
 import org.fossify.commons.dialogs.RadioGroupDialog
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.getProperPrimaryColor
@@ -47,8 +49,8 @@ class SettingsActivity : SimpleActivity() {
         setupDrawerColumnCount()
         setupDrawerSearchBar()
         setupShowDrawerAppLabels()
-        setupHomeRowCount()
-        setupHomeColumnCount()
+        setupGridCounts()
+        setupAllowRotation()
         setupShowHomeAppLabels()
         setupLanguage()
         setupManageHiddenIcons()
@@ -185,54 +187,83 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private fun setupHomeRowCount() {
-        val currentRowCount = config.homeRowCount
-        binding.settingsHomeScreenRowCount.text = currentRowCount.toString()
-        binding.settingsHomeScreenRowCountHolder.setOnClickListener {
-            val items = ArrayList<RadioItem>()
-            for (i in MIN_ROW_COUNT..MAX_ROW_COUNT) {
-                items.add(
-                    RadioItem(
-                        id = i,
-                        title = resources.getQuantityString(
-                            org.fossify.commons.R.plurals.row_counts, i, i
-                        )
-                    )
-                )
-            }
+        setupCount(
+            holder = binding.settingsHomeScreenRowCountHolder,
+            value = binding.settingsHomeScreenRowCount,
+            range = MIN_ROW_COUNT..MAX_ROW_COUNT,
+            plurals = org.fossify.commons.R.plurals.row_counts,
+            get = { config.homeRowCount },
+            set = { config.homeRowCount = it },
+        )
+    }
 
-            RadioGroupDialog(this, items, currentRowCount) {
-                val newRowCount = it as Int
-                if (currentRowCount != newRowCount) {
-                    config.homeRowCount = newRowCount
-                    setupHomeRowCount()
+    private fun setupHomeColumnCount() {
+        setupCount(
+            holder = binding.settingsHomeScreenColumnCountHolder,
+            value = binding.settingsHomeScreenColumnCount,
+            range = MIN_COLUMN_COUNT..MAX_COLUMN_COUNT,
+            plurals = org.fossify.commons.R.plurals.column_counts,
+            get = { config.homeColumnCount },
+            set = { config.homeColumnCount = it },
+        )
+    }
+
+    private fun setupLandscapeRowCount() {
+        setupCount(
+            holder = binding.settingsLandscapeRowCountHolder,
+            value = binding.settingsLandscapeRowCount,
+            range = MIN_ROW_COUNT..MAX_ROW_COUNT,
+            plurals = org.fossify.commons.R.plurals.row_counts,
+            get = { config.landscapeHomeRowCount },
+            set = { config.landscapeHomeRowCount = it },
+        )
+    }
+
+    private fun setupLandscapeColumnCount() {
+        setupCount(
+            holder = binding.settingsLandscapeColumnCountHolder,
+            value = binding.settingsLandscapeColumnCount,
+            range = MIN_COLUMN_COUNT..MAX_COLUMN_COUNT,
+            plurals = org.fossify.commons.R.plurals.column_counts,
+            get = { config.landscapeHomeColumnCount },
+            set = { config.landscapeHomeColumnCount = it },
+        )
+    }
+
+    /** A setting that picks a count; landscape follows portrait until it is set, so all four are shown again. */
+    private fun setupCount(
+        holder: View,
+        value: TextView,
+        range: IntRange,
+        plurals: Int,
+        get: () -> Int,
+        set: (Int) -> Unit,
+    ) {
+        value.text = get().toString()
+        holder.setOnClickListener {
+            val items = range.mapTo(ArrayList()) { RadioItem(id = it, title = resources.getQuantityString(plurals, it, it)) }
+            RadioGroupDialog(this, items, get()) {
+                val newCount = it as Int
+                if (get() != newCount) {
+                    set(newCount)
+                    setupGridCounts()
                 }
             }
         }
     }
 
-    private fun setupHomeColumnCount() {
-        val currentColumnCount = config.homeColumnCount
-        binding.settingsHomeScreenColumnCount.text = currentColumnCount.toString()
-        binding.settingsHomeScreenColumnCountHolder.setOnClickListener {
-            val items = ArrayList<RadioItem>()
-            for (i in MIN_COLUMN_COUNT..MAX_COLUMN_COUNT) {
-                items.add(
-                    RadioItem(
-                        id = i,
-                        title = resources.getQuantityString(
-                            org.fossify.commons.R.plurals.column_counts, i, i
-                        )
-                    )
-                )
-            }
+    private fun setupGridCounts() {
+        setupHomeRowCount()
+        setupHomeColumnCount()
+        setupLandscapeRowCount()
+        setupLandscapeColumnCount()
+    }
 
-            RadioGroupDialog(this, items, currentColumnCount) {
-                val newColumnCount = it as Int
-                if (currentColumnCount != newColumnCount) {
-                    config.homeColumnCount = newColumnCount
-                    setupHomeColumnCount()
-                }
-            }
+    private fun setupAllowRotation() {
+        binding.settingsAllowRotation.isChecked = config.allowRotation
+        binding.settingsAllowRotationHolder.setOnClickListener {
+            binding.settingsAllowRotation.toggle()
+            config.allowRotation = binding.settingsAllowRotation.isChecked
         }
     }
 

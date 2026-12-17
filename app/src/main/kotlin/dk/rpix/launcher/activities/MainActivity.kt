@@ -65,6 +65,7 @@ import dk.rpix.launcher.databinding.AllAppsFragmentBinding
 import dk.rpix.launcher.databinding.WidgetsFragmentBinding
 import dk.rpix.launcher.dialogs.RenameItemDialog
 import dk.rpix.launcher.extensions.config
+import dk.rpix.launcher.extensions.homeGrid
 import dk.rpix.launcher.extensions.getDrawableForPackageName
 import dk.rpix.launcher.extensions.isAppAvailable
 import dk.rpix.launcher.extensions.isAppInstalled
@@ -319,9 +320,15 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
             }
         }
 
+        // USER follows the system's auto-rotate; the manifest locks portrait until then
+        requestedOrientation = if (config.allowRotation) {
+            ActivityInfo.SCREEN_ORIENTATION_USER
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         binding.homeScreenGrid.root.resizeGrid(
-            newRowCount = config.homeRowCount,
-            newColumnCount = config.homeColumnCount
+            newRowCount = homeGrid.rows,
+            newColumnCount = homeGrid.columns
         )
         binding.homeScreenGrid.root.updateColors()
         binding.allAppsFragment.root.onResume()
@@ -418,6 +425,8 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         mScreenHeight = realScreenSize.y
         appDrawer.heightChanged(mScreenHeight)
         widgetsDrawer.heightChanged(mScreenHeight)
+        // each orientation has its own rows and columns
+        binding.homeScreenGrid.root.resizeGrid(newRowCount = homeGrid.rows, newColumnCount = homeGrid.columns)
 
         binding.allAppsFragment.root.onConfigurationChanged()
         binding.widgetsFragment.root.onConfigurationChanged()
@@ -590,7 +599,8 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                 page = it.page
             )
         }
-        return DropPlanner.firstEmptyCell(items, config.homeColumnCount, config.homeRowCount)
+        val grid = homeGrid
+        return DropPlanner.firstEmptyCell(items, grid.columns, grid.rows)
     }
 
     // some devices ACTION_MOVE keeps triggering for the whole long press duration, but we are interested in real moves only, when coords change

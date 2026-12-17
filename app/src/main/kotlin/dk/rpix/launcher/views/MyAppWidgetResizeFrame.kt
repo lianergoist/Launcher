@@ -11,6 +11,7 @@ import android.widget.RelativeLayout
 import kotlinx.collections.immutable.toImmutableList
 import dk.rpix.launcher.R
 import dk.rpix.launcher.extensions.config
+import dk.rpix.launcher.extensions.homeGrid
 import dk.rpix.launcher.extensions.getCellCount
 import dk.rpix.launcher.helpers.MAX_CLICK_DURATION
 import dk.rpix.launcher.helpers.WidgetProviders
@@ -77,8 +78,8 @@ class MyAppWidgetResizeFrame(context: Context, attrs: AttributeSet, defStyle: In
             ?: WidgetProviders.find(context, WidgetProviders.all(context), gridItem)
             ?: return
 
-        minResizeWidthCells = Math.min(context.config.homeColumnCount, context.getCellCount(providerInfo.minResizeWidth))
-        minResizeHeightCells = Math.min(context.config.homeRowCount, context.getCellCount(providerInfo.minResizeHeight))
+        minResizeWidthCells = Math.min(context.homeGrid.columns, context.getCellCount(providerInfo.minResizeWidth))
+        minResizeHeightCells = Math.min(context.homeGrid.rows, context.getCellCount(providerInfo.minResizeHeight))
         redrawFrame()
 
         occupiedCells.clear()
@@ -229,7 +230,7 @@ class MyAppWidgetResizeFrame(context: Context, attrs: AttributeSet, defStyle: In
                             }
                         }
 
-                        if (wantedBottomCellY == context.config.homeRowCount - 1) {
+                        if (wantedBottomCellY == context.homeGrid.rows - 1) {
                             areAllCellsFree = false
                         }
 
@@ -331,7 +332,7 @@ class MyAppWidgetResizeFrame(context: Context, attrs: AttributeSet, defStyle: In
                                 }
                             }
 
-                            if (wantedBottomCellY == context.config.homeRowCount - 1) {
+                            if (wantedBottomCellY == context.homeGrid.rows - 1) {
                                 areAllCellsFree = false
                             }
 

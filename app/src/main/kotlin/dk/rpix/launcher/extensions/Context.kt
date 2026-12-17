@@ -24,7 +24,9 @@ import org.fossify.commons.helpers.isQPlus
 import org.fossify.commons.helpers.isSPlus
 import dk.rpix.launcher.R
 import dk.rpix.launcher.databases.AppsDatabase
+import android.content.res.Configuration
 import dk.rpix.launcher.helpers.AppIconCache
+import dk.rpix.launcher.helpers.GridProfile
 import dk.rpix.launcher.helpers.OWN_USER
 import dk.rpix.launcher.helpers.PackageUser
 import dk.rpix.launcher.helpers.Profiles
@@ -36,6 +38,12 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 val Context.config: Config get() = Config.newInstance(applicationContext)
+
+val Context.isLandscape: Boolean
+    get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+/** The rows and columns of the home screen in the current orientation. */
+val Context.homeGrid: GridProfile get() = config.homeGrid(isLandscape)
 
 val Context.launchersDB: AppLaunchersDao
     get() = AppsDatabase.getInstance(applicationContext).AppLaunchersDao()
