@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.fossify.home.helpers.ITEM_TYPE_FOLDER
 import org.fossify.home.helpers.ITEM_TYPE_ICON
+import org.fossify.home.helpers.OWN_USER
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -83,8 +84,15 @@ class AppsDatabaseMigrationTest {
                 assertTrue(folder.docked)
                 assertEquals(folder.id, iconInFolder.parentId)
 
-                assertEquals(listOf("org.example.mail"), db.AppLaunchersDao().getAppLaunchers().map { it.packageName })
-                assertEquals(listOf("org.example.hidden"), db.HiddenIconsDao().getHiddenIcons().map { it.packageName })
+                // what was stored before work profiles belongs to the launcher's own user
+                assertTrue(items.all { it.userSerial == OWN_USER })
+
+                // the apps table is a cache of the drawer, made again by the migration to 6
+                val cachedApps = if (version < 6) emptyList() else listOf("org.example.mail")
+                assertEquals(cachedApps, db.AppLaunchersDao().getAppLaunchers().map { it.packageName })
+                val hidden = db.HiddenIconsDao().getHiddenIcons()
+                assertEquals(listOf("org.example.hidden"), hidden.map { it.packageName })
+                assertTrue(hidden.all { it.userSerial == OWN_USER })
             } finally {
                 db.close()
             }

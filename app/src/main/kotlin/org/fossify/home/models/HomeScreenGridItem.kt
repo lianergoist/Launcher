@@ -7,6 +7,8 @@ import android.graphics.Point
 import android.graphics.drawable.Drawable
 import androidx.room.*
 import org.fossify.home.helpers.ITEM_TYPE_ICON
+import org.fossify.home.helpers.OWN_USER
+import org.fossify.home.helpers.userSuffix
 
 // grid cells are from 0-5 by default. Icons and shortcuts occupy 1 slot only, widgets can be bigger
 @Entity(tableName = "home_screen_grid_items", indices = [(Index(value = ["id"], unique = true))])
@@ -32,7 +34,9 @@ data class HomeScreenGridItem(
     @Ignore var providerInfo: AppWidgetProviderInfo? = null,    // used at widgets
     @Ignore var activityInfo: ActivityInfo? = null,             // used at shortcuts
     @Ignore var widthCells: Int = 1,
-    @Ignore var heightCells: Int = 1
+    @Ignore var heightCells: Int = 1,
+    // the user the app or shortcut belongs to, see OWN_USER
+    @ColumnInfo(name = "user_serial", defaultValue = "0") var userSerial: Long = OWN_USER,
 ) {
     constructor() : this(null, -1, -1, -1, -1, 0, "", "", "", ITEM_TYPE_ICON, "", -1, "", null, false, null, null, null, null, 1, 1)
 
@@ -64,7 +68,7 @@ data class HomeScreenGridItem(
         }
     }
 
-    fun getItemIdentifier() = "$packageName/$activityName"
+    fun getItemIdentifier() = "$packageName/$activityName${userSuffix(userSerial)}"
 
     fun getTopLeft(rowCount: Int) = Point(left, getDockAdjustedTop(rowCount))
 }

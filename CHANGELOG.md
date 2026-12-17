@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- Apps of a work profile are shown in the app drawer, with the work badge, and can be put on the home screen, started, hidden and uninstalled from the work profile only
+
 ### Changed
 - The app list is now updated when apps are installed, updated or uninstalled, instead of being rebuilt every time you return to the home screen ([#229], [#449])
 - App icons are loaded at the size they are shown and kept in a memory cache with a fixed limit, instead of keeping a full-size copy of every icon ([#229], [#449])

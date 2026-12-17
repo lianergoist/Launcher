@@ -162,6 +162,10 @@ class AllAppsFragment(
 
     private fun getAdapter() = binding.allAppsGrid.adapter as? LaunchersAdapter
 
+    private fun cachedIcon(app: AppLauncher, sizePx: Int) =
+        AppIconCache.getCached(context, app.packageName, app.activityName, app.userSerial, sizePx)
+            ?.toDrawable(resources)
+
     private fun setupAdapter(launchers: List<AppLauncher>) {
         activity?.runOnUiThread {
             val layoutManager = binding.allAppsGrid.layoutManager as MyGridLayoutManager
@@ -169,7 +173,7 @@ class AllAppsFragment(
 
             if (getAdapter() == null) {
                 LaunchersAdapter(activity!!, this) {
-                    activity?.launchApp((it as AppLauncher).packageName, it.activityName)
+                    activity?.launchApp((it as AppLauncher).packageName, it.activityName, it.userSerial)
                     if (activity?.config?.closeAppDrawer == true) {
                         activity?.closeAppDrawer(delayed = true)
                     }
@@ -240,11 +244,9 @@ class AllAppsFragment(
             icon = null,
             docked = false,
             parentId = null,
-            drawable = AppIconCache.getCached(
-                context, appLauncher.packageName, appLauncher.activityName, context.homeIconLoadSize
-            )?.toDrawable(resources) ?: AppIconCache.getCached(
-                context, appLauncher.packageName, appLauncher.activityName, context.drawerIconLoadSize
-            )?.toDrawable(resources)
+            drawable = cachedIcon(appLauncher, context.homeIconLoadSize)
+                ?: cachedIcon(appLauncher, context.drawerIconLoadSize),
+            userSerial = appLauncher.userSerial
         )
 
         activity?.showHomeIconMenu(x, y, gridItem, true)

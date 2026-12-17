@@ -10,7 +10,6 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
 import android.net.Uri
-import android.os.Process
 import android.provider.Settings
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -33,11 +32,25 @@ import org.fossify.home.activities.SettingsActivity
 import org.fossify.home.helpers.ITEM_TYPE_FOLDER
 import org.fossify.home.helpers.ITEM_TYPE_ICON
 import org.fossify.home.helpers.ITEM_TYPE_WIDGET
+import org.fossify.home.helpers.OWN_USER
+import org.fossify.home.helpers.Profiles
 import org.fossify.home.helpers.UNINSTALL_APP_REQUEST_CODE
 import org.fossify.home.interfaces.ItemMenuListener
 import org.fossify.home.models.HomeScreenGridItem
 
-fun Activity.launchApp(packageName: String, activityName: String) {
+fun Activity.launchApp(packageName: String, activityName: String, userSerial: Long = OWN_USER) {
+    if (userSerial != OWN_USER) {
+        // an app of another profile is started by the system, which asks first if the profile is paused
+        try {
+            val user = Profiles.userOf(this, userSerial) ?: error("No such profile")
+            getSystemService(LauncherApps::class.java)
+                .startMainActivity(ComponentName(packageName, activityName), user, null, null)
+        } catch (e: Exception) {
+            showErrorToast(e)
+        }
+        return
+    }
+
     try {
         Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -56,25 +69,45 @@ fun Activity.launchApp(packageName: String, activityName: String) {
     }
 }
 
-fun Activity.launchAppInfo(packageName: String) {
+fun Activity.launchAppInfo(packageName: String, activityName: String = "", userSerial: Long = OWN_USER) {
+    if (userSerial != OWN_USER) {
+        try {
+            val user = Profiles.userOf(this, userSerial) ?: return
+            getSystemService(LauncherApps::class.java)
+                .startAppDetailsActivity(ComponentName(packageName, activityName), user, null, null)
+        } catch (e: Exception) {
+            showErrorToast(e)
+        }
+        return
+    }
+
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
         data = Uri.fromParts("package", packageName, null)
         startActivity(this)
     }
 }
 
-fun Activity.canAppBeUninstalled(packageName: String): Boolean {
+fun Activity.canAppBeUninstalled(packageName: String, userSerial: Long = OWN_USER): Boolean {
     return try {
-        val applicationInfo = packageManager.getApplicationInfo(packageName, 0)
+        val applicationInfo = if (userSerial == OWN_USER) {
+            packageManager.getApplicationInfo(packageName, 0)
+        } else {
+            val user = Profiles.userOf(this, userSerial) ?: return false
+            getSystemService(LauncherApps::class.java).getApplicationInfo(packageName, 0, user)
+        }
         (applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) == 0
     } catch (ignored: Exception) {
         false
     }
 }
 
-fun Activity.uninstallApp(packageName: String) {
+fun Activity.uninstallApp(packageName: String, userSerial: Long = OWN_USER) {
     Intent(Intent.ACTION_DELETE).apply {
         data = Uri.fromParts("package", packageName, null)
+        if (userSerial != OWN_USER) {
+            // the package installer uninstalls it from that profile only
+            putExtra(Intent.EXTRA_USER, Profiles.userOf(this@uninstallApp, userSerial) ?: return)
+        }
         startActivityForResult(this, UNINSTALL_APP_REQUEST_CODE)
     }
 }
@@ -108,19 +141,22 @@ fun Activity.handleGridItemPopupMenu(
         menu.findItem(R.id.resize).isVisible = gridItem.type == ITEM_TYPE_WIDGET
         menu.findItem(R.id.app_info).isVisible = gridItem.type == ITEM_TYPE_ICON
         menu.findItem(R.id.uninstall).isVisible = gridItem.type == ITEM_TYPE_ICON
-                && canAppBeUninstalled(gridItem.packageName)
+                && canAppBeUninstalled(gridItem.packageName, gridItem.userSerial)
                 && gridItem.packageName != packageName
         menu.findItem(R.id.remove).isVisible = !isOnAllAppsFragment
 
         val launcherApps =
             applicationContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
         // a folder has the package name of the app it was made from, but none of its shortcuts
-        val shortcuts = if (gridItem.type != ITEM_TYPE_FOLDER && launcherApps.hasShortcutHostPermission()) {
+        val user = Profiles.userOf(this@handleGridItemPopupMenu, gridItem.userSerial)
+        val shortcuts = if (
+            gridItem.type != ITEM_TYPE_FOLDER && user != null && launcherApps.hasShortcutHostPermission()
+        ) {
             try {
                 val query = LauncherApps.ShortcutQuery().setQueryFlags(
                     LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
                 ).setPackage(gridItem.packageName)
-                launcherApps.getShortcuts(query, Process.myUserHandle())
+                launcherApps.getShortcuts(query, user)
             } catch (e: Exception) {
                 null
             }
@@ -148,8 +184,7 @@ fun Activity.handleGridItemPopupMenu(
                         listener.onAnyClick()
                         val id = shortcutInfo.id
                         val packageName = shortcutInfo.`package`
-                        val userHandle = Process.myUserHandle()
-                        launcherApps.startShortcut(packageName, id, Rect(), null, userHandle)
+                        launcherApps.startShortcut(packageName, id, Rect(), null, shortcutInfo.userHandle)
                         true
                     }
             }

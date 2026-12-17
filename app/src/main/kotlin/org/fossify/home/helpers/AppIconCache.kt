@@ -8,7 +8,6 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
-import android.os.Process
 import android.util.LruCache
 import androidx.core.graphics.drawable.toBitmap
 import java.util.concurrent.Executors
@@ -62,30 +61,39 @@ object AppIconCache {
         }
     }
 
-    private fun key(packageName: String, activityName: String, sizePx: Int) =
-        "$packageName/$activityName@$sizePx"
+    private fun key(packageName: String, activityName: String, userSerial: Long, sizePx: Int) =
+        "$userSerial:$packageName/$activityName#$sizePx"
 
-    fun getCached(context: Context, packageName: String, activityName: String, sizePx: Int): Bitmap? =
-        cache(context).get(key(packageName, activityName, sizePx))
+    fun getCached(context: Context, packageName: String, activityName: String, userSerial: Long, sizePx: Int): Bitmap? =
+        cache(context).get(key(packageName, activityName, userSerial, sizePx))
 
-    /** Loads the icon on the calling thread, which must not be the main thread. */
-    fun load(context: Context, packageName: String, activityName: String, sizePx: Int): Bitmap? {
-        val key = key(packageName, activityName, sizePx)
+    /**
+     * Loads the icon on the calling thread, which must not be the main thread. An app in a work
+     * profile gets the profile's badge.
+     */
+    fun load(context: Context, packageName: String, activityName: String, userSerial: Long, sizePx: Int): Bitmap? {
+        val key = key(packageName, activityName, userSerial, sizePx)
         cache(context).get(key)?.let { return it }
 
-        val bitmap = try {
-            val launcherApps = context.getSystemService(LauncherApps::class.java)
-            val activities = launcherApps.getActivityList(packageName, Process.myUserHandle())
-            val info = activities.firstOrNull { it.componentName.className == activityName }
-                ?: activities.firstOrNull()
-                ?: return null
-            info.getBadgedIcon(0).toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        } catch (_: Exception) {
-            return null
-        }
-
+        val bitmap = loadBitmap(context, packageName, activityName, userSerial, sizePx) ?: return null
         cache(context).put(key, bitmap)
         return bitmap
+    }
+
+    private fun loadBitmap(
+        context: Context,
+        packageName: String,
+        activityName: String,
+        userSerial: Long,
+        sizePx: Int,
+    ): Bitmap? = try {
+        Profiles.userOf(context, userSerial)?.let { user ->
+            val activities = context.getSystemService(LauncherApps::class.java).getActivityList(packageName, user)
+            val info = activities.firstOrNull { it.componentName.className == activityName } ?: activities.firstOrNull()
+            info?.getBadgedIcon(0)?.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        }
+    } catch (_: Exception) {
+        null
     }
 
     /** Loads the icon in the background and passes it to [callback] on the main thread. */
@@ -93,20 +101,21 @@ object AppIconCache {
         context: Context,
         packageName: String,
         activityName: String,
+        userSerial: Long,
         sizePx: Int,
         callback: (Bitmap?) -> Unit
     ) {
         val appContext = context.applicationContext
         executor.execute {
-            val bitmap = load(appContext, packageName, activityName, sizePx)
+            val bitmap = load(appContext, packageName, activityName, userSerial, sizePx)
             mainHandler.post { callback(bitmap) }
         }
     }
 
     /** Forgets the icons of a package, e.g. after it was updated with a new icon. */
-    fun evict(packageName: String) {
+    fun evict(app: PackageUser) {
         val cache = cache ?: return
-        val prefix = "$packageName/"
+        val prefix = "${app.userSerial}:${app.packageName}/"
         cache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { cache.remove(it) }
     }
 }

@@ -15,5 +15,30 @@ import androidx.room.migration.Migration
  * Never use fallbackToDestructiveMigration: it would delete the users' home screens.
  */
 object AppsDatabaseMigrations {
-    val ALL: Array<Migration> = arrayOf()
+    /**
+     * Work profiles: every app, home screen item and hidden icon gets the
+     * user it belongs to. What is stored so far belongs to the launcher's own user, 0.
+     *
+     * The apps table is only a cache of the drawer, rebuilt at every start. It is made again,
+     * because its unique index changes from the package to package, activity and user: before,
+     * an app with two launcher activities kept only one row.
+     */
+    @Suppress("MagicNumber")
+    private val MIGRATION_5_6 = Migration(5, 6) { db ->
+        db.execSQL("ALTER TABLE `home_screen_grid_items` ADD COLUMN `user_serial` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE `hidden_icons` ADD COLUMN `user_serial` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("DROP TABLE `apps`")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `apps` (`id` INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                "`title` TEXT NOT NULL, `package_name` TEXT NOT NULL, `activity_name` TEXT NOT NULL, " +
+                "`order` INTEGER NOT NULL, `thumbnail_color` INTEGER NOT NULL, " +
+                "`user_serial` INTEGER NOT NULL DEFAULT 0)"
+        )
+        db.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_apps_package_name_activity_name_user_serial` " +
+                "ON `apps` (`package_name`, `activity_name`, `user_serial`)"
+        )
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_5_6)
 }

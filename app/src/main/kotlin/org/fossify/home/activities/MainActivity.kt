@@ -83,6 +83,10 @@ import org.fossify.home.helpers.ITEM_TYPE_ICON
 import org.fossify.home.helpers.ITEM_TYPE_SHORTCUT
 import org.fossify.home.helpers.ITEM_TYPE_WIDGET
 import org.fossify.home.helpers.AppChangeMonitor
+import org.fossify.home.helpers.OWN_USER
+import org.fossify.home.helpers.PackageUser
+import org.fossify.home.helpers.Profiles
+import org.fossify.home.helpers.userSuffix
 import org.fossify.home.helpers.AppSync
 import org.fossify.home.helpers.IconCache
 import org.fossify.home.helpers.homeRepository
@@ -283,7 +287,9 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                 }
 
                 IconCache.launchers = launchersDB.getAppLaunchers().filter {
+                    // also drop the apps of a work profile that was removed meanwhile
                     val showIcon = !hiddenIcons.contains(it.getLauncherIdentifier())
+                        && Profiles.userOf(this, it.userSerial) != null
                     if (!showIcon) {
                         try {
                             launchersDB.deleteById(it.id!!)
@@ -546,7 +552,9 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                     icon = icon.toBitmap(),
                     docked = false,
                     parentId = null,
-                    drawable = icon
+                    drawable = icon,
+                    // a shortcut of a work app is started in the work profile
+                    userSerial = Profiles.serialOf(this, shortcutInfo.userHandle)
                 )
 
                 runOnUiThread {
@@ -593,7 +601,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
             AppSync.fullRefresh(
                 previous = IconCache.launchers,
                 loaded = launchers,
-                homePackages = homeScreenGridItemsDB.getAllItems().map { it.packageName },
+                homePackages = homeScreenGridItemsDB.getAllItems().map { PackageUser(it.packageName, it.userSerial) },
                 isInstalled = { isAppInstalled(it) }
             )
         )
@@ -609,14 +617,14 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         }
     }
 
-    override fun onPackagesChanged(packageNames: Set<String>) {
+    override fun onPackagesChanged(apps: Set<PackageUser>) {
         ensureBackgroundThread {
             synchronized(appListLock) {
                 applyAppSync(
                     AppSync.packagesChanged(
                         current = IconCache.launchers,
-                        changed = packageNames,
-                        reloaded = loadAppLaunchers(packageNames)
+                        changed = apps,
+                        reloaded = loadAppLaunchers(apps)
                     )
                 )
                 onAppListChanged()
@@ -624,17 +632,17 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         }
     }
 
-    override fun onPackageRemoved(packageName: String) {
+    override fun onPackageRemoved(app: PackageUser) {
         ensureBackgroundThread {
             synchronized(appListLock) {
                 val changes = AppSync.packageRemoved(
                     current = IconCache.launchers,
-                    packageName = packageName,
-                    isInstalled = isAppInstalled(packageName)
+                    app = app,
+                    isInstalled = isAppInstalled(app)
                 )
                 if (changes == null) {
                     // e.g. removed for another reason than an uninstall: keep the home screen items
-                    onPackagesChanged(setOf(packageName))
+                    onPackagesChanged(setOf(app))
                 } else {
                     applyAppSync(changes)
                     onAppListChanged()
@@ -643,10 +651,21 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         }
     }
 
+    // a work profile came or went, or was paused or turned on: rebuild every app list
+    override fun onProfilesChanged() {
+        ensureBackgroundThread {
+            synchronized(appListLock) {
+                refreshLaunchers()
+            }
+        }
+    }
+
     /** Writes a sync step of [AppSync] to the database and the cached app list. */
     private fun applyAppSync(changes: AppSync.Changes) {
-        changes.removedFromDrawer.forEach { launchersDB.deleteApp(it) }
-        changes.homeItemsToDelete.forEach { homeRepository.write { deleteByPackageName(it) } }
+        changes.removedFromDrawer.forEach { launchersDB.deleteApp(it.packageName, it.userSerial) }
+        changes.homeItemsToDelete.forEach {
+            homeRepository.write { deleteByPackageName(it.packageName, it.userSerial) }
+        }
         IconCache.launchers = changes.launchers
     }
 
@@ -820,8 +839,8 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     private fun performItemClick(clickedGridItem: HomeScreenGridItem) {
         when (clickedGridItem.type) {
             ITEM_TYPE_ICON -> {
-                if (isAppAvailable(clickedGridItem.packageName)) {
-                    launchApp(clickedGridItem.packageName, clickedGridItem.activityName)
+                if (isAppAvailable(clickedGridItem.packageName, clickedGridItem.userSerial)) {
+                    launchApp(clickedGridItem.packageName, clickedGridItem.activityName, clickedGridItem.userSerial)
                 } else {
                     toast(R.string.app_not_available)
                 }
@@ -830,7 +849,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
             ITEM_TYPE_SHORTCUT -> {
                 val id = clickedGridItem.shortcutId
                 val packageName = clickedGridItem.packageName
-                val userHandle = android.os.Process.myUserHandle()
+                val userHandle = Profiles.userOf(this, clickedGridItem.userSerial) ?: return
                 val shortcutBounds = binding.homeScreenGrid.root.getClickableRect(clickedGridItem)
                 val launcherApps =
                     applicationContext.getSystemService(LAUNCHER_APPS_SERVICE) as LauncherApps
@@ -932,7 +951,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
 
     private fun hideIcon(item: HomeScreenGridItem) {
         ensureBackgroundThread {
-            val hiddenIcon = HiddenIcon(null, item.packageName, item.activityName, item.title, null)
+            val hiddenIcon = HiddenIcon(null, item.packageName, item.activityName, item.title, null, item.userSerial)
             hiddenIconsDB.insert(hiddenIcon)
             synchronized(appListLock) {
                 IconCache.launchers = IconCache.launchers.filterNot {
@@ -1009,7 +1028,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         }
 
         override fun appInfo(gridItem: HomeScreenGridItem) {
-            launchAppInfo(gridItem.packageName)
+            launchAppInfo(gridItem.packageName, gridItem.activityName, gridItem.userSerial)
         }
 
         override fun remove(gridItem: HomeScreenGridItem) {
@@ -1017,7 +1036,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         }
 
         override fun uninstall(gridItem: HomeScreenGridItem) {
-            uninstallApp(gridItem.packageName)
+            uninstallApp(gridItem.packageName, gridItem.userSerial)
         }
 
         override fun onDismiss() {
@@ -1134,62 +1153,63 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         binding.homeScreenGrid.root.nextPage(redraw = true)
     }
 
-    fun getAllAppLaunchers(): ArrayList<AppLauncher> = loadAppLaunchers(packageNames = null)
+    fun getAllAppLaunchers(): ArrayList<AppLauncher> = loadAppLaunchers(apps = null)
 
-    /** Loads the launcher activities of [packageNames], or of all apps when it is null, and stores them. */
-    @SuppressLint("WrongConstant")
-    private fun loadAppLaunchers(packageNames: Set<String>?): ArrayList<AppLauncher> {
+    /**
+     * Loads the launcher activities of [apps], or of all apps when it is null, and stores them.
+     * The apps of every profile the launcher shows are loaded, e.g. of a work profile.
+     */
+    private fun loadAppLaunchers(apps: Set<PackageUser>?): ArrayList<AppLauncher> {
         val hiddenIcons = hiddenIconsDB.getHiddenIcons().map {
             it.getIconIdentifier()
-        }
+        }.toSet()
 
         val allApps = ArrayList<AppLauncher>()
-        val intent = Intent(Intent.ACTION_MAIN, null)
-        intent.addCategory(Intent.CATEGORY_LAUNCHER)
+        val launcherApps = getSystemService(LauncherApps::class.java)
+        val ownPackage = applicationContext.packageName
+        for (user in Profiles.all(this)) {
+            val userSerial = Profiles.serialOf(this, user)
+            val activities = try {
+                if (apps == null) {
+                    launcherApps.getActivityList(null, user)
+                } else {
+                    apps.filter { it.userSerial == userSerial }
+                        .flatMap { launcherApps.getActivityList(it.packageName, user) }
+                }
+            } catch (_: Exception) {
+                // e.g. a profile that is being removed
+                emptyList()
+            }
 
-        val simpleLauncher = applicationContext.packageName
-        val list = if (packageNames == null) {
-            packageManager.queryIntentActivities(intent, PackageManager.PERMISSION_GRANTED)
-        } else {
-            packageNames.flatMap {
-                packageManager.queryIntentActivities(
-                    Intent(intent).setPackage(it),
-                    PackageManager.PERMISSION_GRANTED
+            for (info in activities) {
+                val packageName = info.componentName.packageName
+                if (packageName == ownPackage) {
+                    continue
+                }
+
+                val activityName = info.componentName.className
+                if ("$packageName/$activityName${userSuffix(userSerial)}" in hiddenIcons) {
+                    continue
+                }
+
+                // the icon itself is loaded later by AppIconCache, at the size it is drawn; a small
+                // copy is enough for the placeholder color shown until then
+                val drawable = info.getIcon(0) ?: continue
+                val placeholderColor = calculateAverageColor(
+                    drawable.toBitmap(PLACEHOLDER_SAMPLE_SIZE, PLACEHOLDER_SAMPLE_SIZE, Bitmap.Config.ARGB_8888)
+                )
+                allApps.add(
+                    AppLauncher(
+                        id = null,
+                        title = info.label.toString(),
+                        packageName = packageName,
+                        activityName = activityName,
+                        order = 0,
+                        thumbnailColor = placeholderColor,
+                        userSerial = userSerial
+                    )
                 )
             }
-        }
-        for (info in list) {
-            val componentInfo = info.activityInfo.applicationInfo
-            val packageName = componentInfo.packageName
-            if (packageName == simpleLauncher) {
-                continue
-            }
-
-            val activityName = info.activityInfo.name
-            if (hiddenIcons.contains("$packageName/$activityName")) {
-                continue
-            }
-
-            val label = info.loadLabel(packageManager).toString()
-            val drawable = info.loadIcon(packageManager)
-                ?: getDrawableForPackageName(packageName)
-                ?: continue
-
-            // the icon itself is loaded later by AppIconCache, at the size it is drawn; a small
-            // copy is enough for the placeholder color shown until then
-            val placeholderColor = calculateAverageColor(
-                drawable.toBitmap(PLACEHOLDER_SAMPLE_SIZE, PLACEHOLDER_SAMPLE_SIZE, Bitmap.Config.ARGB_8888)
-            )
-            allApps.add(
-                AppLauncher(
-                    id = null,
-                    title = label,
-                    packageName = packageName,
-                    activityName = activityName,
-                    order = 0,
-                    thumbnailColor = placeholderColor
-                )
-            )
         }
 
         launchersDB.insertAll(allApps)
@@ -1198,10 +1218,12 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
 
     private fun getDefaultAppPackages(appLaunchers: ArrayList<AppLauncher>) {
         val homeScreenGridItems = ArrayList<HomeScreenGridItem>()
+        // the default apps of the launcher's own user, not those of a work profile
+        val ownApps = appLaunchers.filter { it.userSerial == OWN_USER }
         try {
             val defaultDialerPackage =
                 (getSystemService(TELECOM_SERVICE) as TelecomManager).defaultDialerPackage
-            appLaunchers.firstOrNull { it.packageName == defaultDialerPackage }?.apply {
+            ownApps.firstOrNull { it.packageName == defaultDialerPackage }?.apply {
                 val dialerIcon =
                     HomeScreenGridItem(
                         id = null,
@@ -1228,7 +1250,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
 
         try {
             val defaultSMSMessengerPackage = Telephony.Sms.getDefaultSmsPackage(this)
-            appLaunchers.firstOrNull { it.packageName == defaultSMSMessengerPackage }?.apply {
+            ownApps.firstOrNull { it.packageName == defaultSMSMessengerPackage }?.apply {
                 val messengerIcon =
                     HomeScreenGridItem(
                         id = null,
@@ -1258,7 +1280,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
             val resolveInfo =
                 packageManager.resolveActivity(browserIntent, PackageManager.MATCH_DEFAULT_ONLY)
             val defaultBrowserPackage = resolveInfo!!.activityInfo.packageName
-            appLaunchers.firstOrNull { it.packageName == defaultBrowserPackage }?.apply {
+            ownApps.firstOrNull { it.packageName == defaultBrowserPackage }?.apply {
                 val browserIcon =
                     HomeScreenGridItem(
                         id = null,
@@ -1291,7 +1313,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                 isPackageInstalled(it) && appLaunchers.map { it.packageName }.contains(it)
             }
             if (storePackage != null) {
-                appLaunchers.firstOrNull { it.packageName == storePackage }?.apply {
+                ownApps.firstOrNull { it.packageName == storePackage }?.apply {
                     val storeIcon = HomeScreenGridItem(
                         id = null,
                         left = 3,
@@ -1321,7 +1343,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
             val resolveInfo =
                 packageManager.resolveActivity(cameraIntent, PackageManager.MATCH_DEFAULT_ONLY)
             val defaultCameraPackage = resolveInfo!!.activityInfo.packageName
-            appLaunchers.firstOrNull { it.packageName == defaultCameraPackage }?.apply {
+            ownApps.firstOrNull { it.packageName == defaultCameraPackage }?.apply {
                 val cameraIcon =
                     HomeScreenGridItem(
                         id = null,
