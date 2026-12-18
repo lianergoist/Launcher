@@ -122,6 +122,9 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     private var mLastTouchCoords = Pair(-1f, -1f)
     private var mActionOnCanBindWidget: ((granted: Boolean) -> Unit)? = null
     private var mActionOnWidgetConfiguredWidget: ((granted: Boolean) -> Unit)? = null
+
+    // the widget whose bind dialog or configure screen is open
+    private var mPendingWidgetId = -1
     private var mActionOnAddShortcut:
             ((shortcutId: String, label: String, icon: Drawable) -> Unit)? = null
     private var wasJustPaused: Boolean = false
@@ -381,8 +384,18 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
             // An uninstall arrives through AppChangeMonitor.onPackageRemoved
             UNINSTALL_APP_REQUEST_CODE -> {}
 
-            REQUEST_ALLOW_BINDING_WIDGET -> mActionOnCanBindWidget?.invoke(resultCode == RESULT_OK)
-            REQUEST_CONFIGURE_WIDGET -> mActionOnWidgetConfiguredWidget?.invoke(resultCode == RESULT_OK)
+            REQUEST_ALLOW_BINDING_WIDGET -> if (isForPendingWidget(resultData)) {
+                val action = mActionOnCanBindWidget
+                mActionOnCanBindWidget = null
+                action?.invoke(resultCode == RESULT_OK)
+            }
+
+            REQUEST_CONFIGURE_WIDGET -> if (isForPendingWidget(resultData)) {
+                val action = mActionOnWidgetConfiguredWidget
+                mActionOnWidgetConfiguredWidget = null
+                action?.invoke(resultCode == RESULT_OK)
+            }
+
             REQUEST_CREATE_SHORTCUT -> {
                 if (resultCode == RESULT_OK && resultData != null) {
                     val launcherApps =
@@ -1366,6 +1379,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         callback: (canBind: Boolean) -> Unit,
     ) {
         mActionOnCanBindWidget = null
+        mPendingWidgetId = appWidgetId
         val canCreateWidget =
             appWidgetManager.bindAppWidgetIdIfAllowed(appWidgetId, appWidgetInfo.provider)
         if (canCreateWidget) {
@@ -1380,12 +1394,22 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         }
     }
 
+    /**
+     * False for the result of a dialog that is not the one open now, e.g. one the system closed
+     * after another was started. A result without a widget ID, as a cancel may be, is the open one's.
+     */
+    private fun isForPendingWidget(resultData: Intent?): Boolean {
+        val widgetId = resultData?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1) ?: -1
+        return widgetId == -1 || widgetId == mPendingWidgetId
+    }
+
     fun handleWidgetConfigureScreen(
         appWidgetHost: AppWidgetHost,
         appWidgetId: Int,
         callback: (canBind: Boolean) -> Unit,
     ) {
         mActionOnWidgetConfiguredWidget = callback
+        mPendingWidgetId = appWidgetId
         appWidgetHost.startAppWidgetConfigureActivityForResult(
             this,
             appWidgetId,
