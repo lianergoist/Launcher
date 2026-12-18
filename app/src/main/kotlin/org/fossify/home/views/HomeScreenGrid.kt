@@ -263,7 +263,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (oldw != 0 && oldh != 0 && (w != oldw || h != oldh)) {
+        val hadSize = oldw != 0 && oldh != 0
+        if (hadSize && (w != oldw || h != oldh)) {
             // e.g. on rotation, Android 16 ignores the portrait lock on large screens
             relayoutGrid()
         }
@@ -1549,8 +1550,8 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                             (draggedItemCurrentCoords.first - drawable.minimumWidth / 2f).toInt()
                         val drawableY =
                             (draggedItemCurrentCoords.second - drawable.minimumHeight / 3f).toInt()
-                        val drawableWidth =
-                            draggedItem!!.getWidthInCells() * cellWidth - baseIconMargin * (draggedItem!!.getWidthInCells() - 1)
+                        val widthInCells = draggedItem!!.getWidthInCells()
+                        val drawableWidth = widthInCells * cellWidth - baseIconMargin * (widthInCells - 1)
                         drawable.setBounds(
                             drawableX,
                             drawableY,
