@@ -7,6 +7,7 @@ import android.graphics.Point
 import android.graphics.drawable.Drawable
 import androidx.room.*
 import org.fossify.home.helpers.ITEM_TYPE_ICON
+import org.fossify.home.helpers.ORIENTATION_PORTRAIT
 
 // grid cells are from 0-5 by default. Icons and shortcuts occupy 1 slot only, widgets can be bigger
 @Entity(tableName = "home_screen_grid_items", indices = [(Index(value = ["id"], unique = true))])
@@ -32,7 +33,17 @@ data class HomeScreenGridItem(
     @Ignore var providerInfo: AppWidgetProviderInfo? = null,    // used at widgets
     @Ignore var activityInfo: ActivityInfo? = null,             // used at shortcuts
     @Ignore var widthCells: Int = 1,
-    @Ignore var heightCells: Int = 1
+    @Ignore var heightCells: Int = 1,
+
+    // a widget has cells of its own in landscape; see WidgetPlacement
+    @ColumnInfo(name = "landscape_left", defaultValue = "-1") var landscapeLeft: Int = -1,
+    @ColumnInfo(name = "landscape_top", defaultValue = "-1") var landscapeTop: Int = -1,
+    @ColumnInfo(name = "landscape_right", defaultValue = "-1") var landscapeRight: Int = -1,
+    @ColumnInfo(name = "landscape_bottom", defaultValue = "-1") var landscapeBottom: Int = -1,
+    @ColumnInfo(name = "landscape_page", defaultValue = "0") var landscapePage: Int = 0,
+    // the orientations a widget was placed in by the user, and those it was removed from
+    @ColumnInfo(name = "placed_in", defaultValue = "$ORIENTATION_PORTRAIT") var placedIn: Int = ORIENTATION_PORTRAIT,
+    @ColumnInfo(name = "removed_from", defaultValue = "0") var removedFrom: Int = 0,
 ) {
     constructor() : this(null, -1, -1, -1, -1, 0, "", "", "", ITEM_TYPE_ICON, "", -1, "", null, false, null, null, null, null, 1, 1)
 
@@ -67,4 +78,5 @@ data class HomeScreenGridItem(
     fun getItemIdentifier() = "$packageName/$activityName"
 
     fun getTopLeft(rowCount: Int) = Point(left, getDockAdjustedTop(rowCount))
+
 }

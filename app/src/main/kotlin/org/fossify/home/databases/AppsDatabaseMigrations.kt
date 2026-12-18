@@ -15,5 +15,19 @@ import androidx.room.migration.Migration
  * Never use fallbackToDestructiveMigration: it would delete the users' home screens.
  */
 object AppsDatabaseMigrations {
-    val ALL: Array<Migration> = arrayOf()
+    /**
+     * Widgets get cells of their own in landscape, and remember the orientations they were placed
+     * in and removed from. What is stored so far was placed in portrait; landscape starts from it.
+     */
+    @Suppress("MagicNumber")
+    private val MIGRATION_5_6 = Migration(5, 6) { db ->
+        listOf("landscape_left", "landscape_top", "landscape_right", "landscape_bottom").forEach {
+            db.execSQL("ALTER TABLE `home_screen_grid_items` ADD COLUMN `$it` INTEGER NOT NULL DEFAULT -1")
+        }
+        db.execSQL("ALTER TABLE `home_screen_grid_items` ADD COLUMN `landscape_page` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE `home_screen_grid_items` ADD COLUMN `placed_in` INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE `home_screen_grid_items` ADD COLUMN `removed_from` INTEGER NOT NULL DEFAULT 0")
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_5_6)
 }
