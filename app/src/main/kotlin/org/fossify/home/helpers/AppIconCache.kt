@@ -94,7 +94,7 @@ object AppIconCache {
         Profiles.userOf(context, userSerial)?.let { user ->
             val activities = context.getSystemService(LauncherApps::class.java).getActivityList(packageName, user)
             val info = activities.firstOrNull { it.componentName.className == activityName } ?: activities.firstOrNull()
-            info?.let { iconOf(context, it, user, sizePx) }
+            info?.let { iconOf(context, it, user, userSerial, sizePx) }
         }
     } catch (_: Exception) {
         null
@@ -116,9 +116,18 @@ object AppIconCache {
         }
     }
 
-    private fun iconOf(context: Context, info: LauncherActivityInfo, user: UserHandle, sizePx: Int): Bitmap {
+    private fun iconOf(
+        context: Context,
+        info: LauncherActivityInfo,
+        user: UserHandle,
+        userSerial: Long,
+        sizePx: Int,
+    ): Bitmap {
         val component = info.componentName
-        val themed = IconPacks.iconFor(context, component.packageName, component.className, sizePx) { info.getIcon(0) }
+        // an icon the user chose for the app goes before the pack's
+        val themed = CustomIcons.get(context, component.packageName, component.className, userSerial)
+            ?.let { PackIcons.bitmapOf(context, it, sizePx) }
+            ?: IconPacks.iconFor(context, component.packageName, component.className, sizePx) { info.getIcon(0) }
         return when {
             themed == null -> info.getBadgedIcon(0).toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
             user == Process.myUserHandle() -> themed

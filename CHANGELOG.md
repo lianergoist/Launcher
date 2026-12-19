@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An "Allow rotation" setting, off by default, lets the home screen follow the system's auto-rotate. Large screens with Android 16 may rotate the home screen anyway, so there the landscape counts are always shown
 - The home screen can be exported to a file and imported again, on this device or another one, under Backups in the settings: the grid, folders, widgets, pinned shortcuts and hidden icons. Apps that are not installed are left out, and restored widgets are bound again ([#94])
 - Icon packs made for ADW or Nova Launcher can be chosen under Icon pack in the settings. Apps the pack has no icon for get its background, mask and frame, if it has them, and work apps keep their badge. Updating or uninstalling the pack is picked up at once ([#22])
+- Any app can get any icon from an installed icon pack: long-press it and choose Change icon, search the pack's icons, or go back with Default icon. The chosen icons are part of the home screen backup
 
 ### Changed
 - The app list is now updated when apps are installed, updated or uninstalled, instead of being rebuilt every time you return to the home screen ([#229], [#449])
