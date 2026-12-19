@@ -21,6 +21,7 @@ import org.fossify.home.R
 import org.fossify.home.activities.MainActivity
 import org.fossify.home.adapters.WidgetsAdapter
 import org.fossify.home.databinding.WidgetsFragmentBinding
+import org.fossify.home.extensions.clipAboveBottomBarWithButtons
 import org.fossify.home.extensions.config
 import org.fossify.home.extensions.homeGrid
 import org.fossify.home.extensions.getInitialCellSize
@@ -49,6 +50,8 @@ class WidgetsFragment(context: Context, attributeSet: AttributeSet) :
         this.activity = activity
         this.binding = WidgetsFragmentBinding.bind(this)
         getAppWidgets()
+
+        binding.widgetsList.clipAboveBottomBarWithButtons()
 
         binding.widgetsList.setOnTouchListener { v, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN && binding.searchBar.hasFocus()) {
