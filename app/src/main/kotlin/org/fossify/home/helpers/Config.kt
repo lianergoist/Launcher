@@ -66,6 +66,11 @@ class Config(context: Context) : BaseConfig(context) {
         get() = prefs.getBoolean(ALLOW_ROTATION, false)
         set(allowRotation) = prefs.edit { putBoolean(ALLOW_ROTATION, allowRotation) }
 
+    /** The home screen was seen in landscape while it asked for portrait: this system decides the rotation. */
+    var orientationLockIgnored: Boolean
+        get() = prefs.getBoolean(ORIENTATION_LOCK_IGNORED, false)
+        set(orientationLockIgnored) = prefs.edit { putBoolean(ORIENTATION_LOCK_IGNORED, orientationLockIgnored) }
+
     /** The package of the icon pack whose icons are shown, or empty for the system's icons. */
     var iconPack: String
         get() = prefs.getString(ICON_PACK, "")!!
