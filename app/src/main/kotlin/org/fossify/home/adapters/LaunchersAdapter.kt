@@ -26,6 +26,8 @@ import org.fossify.home.helpers.Profiles
 import org.fossify.home.interfaces.AllAppsListener
 import org.fossify.home.models.AppLauncher
 
+// both overloads of submitList size the icons anew, which takes the class one past the limit
+@Suppress("TooManyFunctions")
 class LaunchersAdapter(
     val activity: SimpleActivity,
     val allAppsListener: AllAppsListener,
