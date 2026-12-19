@@ -79,7 +79,10 @@ object AppIconCache {
             val info = activities.firstOrNull { it.componentName.className == activityName }
                 ?: activities.firstOrNull()
                 ?: return null
-            IconPacks.iconFor(context, packageName, info.componentName.className, sizePx) { info.getIcon(0) }
+            val className = info.componentName.className
+            // an icon the user chose for the app goes before the pack's
+            CustomIcons.get(context, packageName, className)?.let { PackIcons.bitmapOf(context, it, sizePx) }
+                ?: IconPacks.iconFor(context, packageName, className, sizePx) { info.getIcon(0) }
                 ?: info.getBadgedIcon(0).toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         } catch (_: Exception) {
             return null

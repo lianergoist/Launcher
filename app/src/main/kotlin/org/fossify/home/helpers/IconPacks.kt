@@ -44,6 +44,7 @@ object IconPacks {
     @Volatile
     private var loaded: Loaded? = null
 
+
     fun installed(context: Context): List<IconPackInfo> {
         val pm = context.packageManager
         return ACTIONS
@@ -72,6 +73,7 @@ object IconPacks {
     /** Forgets the pack read and the icons made from it, e.g. after the pack was updated. */
     fun packChanged() {
         loaded = null
+        PackIcons.clear()
         AppIconCache.clear()
         iconsChanged = true
     }
@@ -90,7 +92,9 @@ object IconPacks {
         val pack = current(context) ?: return null
         val filter = pack.filter
         filter.drawableFor(packageName, activityName)?.let { name ->
-            drawable(pack, name)?.let { return it.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888) }
+            drawable(pack.resources, pack.packageName, name)?.let {
+                return it.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            }
         }
         if (!filter.themesOthers) return null
         return compose(pack, filter, packageName, activityName, sizePx, original())
@@ -118,7 +122,7 @@ object IconPacks {
     }
 
     @SuppressLint("DiscouragedApi")
-    private fun readFilter(resources: Resources, packageName: String): IconPackFilter {
+    internal fun readFilter(resources: Resources, packageName: String): IconPackFilter {
         val filter = IconPackFilter()
         val xmlId = resources.getIdentifier("appfilter", "xml", packageName)
         if (xmlId != 0) {
@@ -144,11 +148,11 @@ object IconPacks {
     }
 
     @SuppressLint("DiscouragedApi")
-    private fun drawable(pack: Loaded, name: String): Drawable? {
-        val id = pack.resources.getIdentifier(name, "drawable", pack.packageName)
+    internal fun drawable(resources: Resources, packageName: String, name: String): Drawable? {
+        val id = resources.getIdentifier(name, "drawable", packageName)
         if (id == 0) return null
         return try {
-            ResourcesCompat.getDrawable(pack.resources, id, null)
+            ResourcesCompat.getDrawable(resources, id, null)
         } catch (_: Resources.NotFoundException) {
             null
         }
@@ -176,7 +180,7 @@ object IconPacks {
             canvas.drawBitmap(icon, null, target, Paint(Paint.FILTER_BITMAP_FLAG))
         }
 
-        filter.mask?.let { drawable(pack, it) }?.let { mask ->
+        filter.mask?.let { drawable(pack.resources, pack.packageName, it) }?.let { mask ->
             // the mask's opaque pixels cut the icon away, as in ADW
             val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
                 xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
@@ -184,14 +188,14 @@ object IconPacks {
             canvas.drawBitmap(mask.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888), null, whole, paint)
         }
 
-        filter.backFor(packageName, activityName)?.let { drawable(pack, it) }?.let { back ->
+        filter.backFor(packageName, activityName)?.let { drawable(pack.resources, pack.packageName, it) }?.let { back ->
             val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
                 xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OVER)
             }
             canvas.drawBitmap(back.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888), null, whole, paint)
         }
 
-        filter.front?.let { drawable(pack, it) }?.apply {
+        filter.front?.let { drawable(pack.resources, pack.packageName, it) }?.apply {
             bounds = whole
             draw(canvas)
         }

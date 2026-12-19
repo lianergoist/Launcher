@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 - Icon packs made for ADW or Nova Launcher can be chosen under Icon pack in the settings. Apps the pack has no icon for get its background, mask and frame, if it has them. Updating or uninstalling the pack is picked up at once ([#22])
+- Any app can get any icon from an installed icon pack: long-press it and choose Change icon, search the pack's icons, or go back with Default icon
 
 ### Changed
 - The app list is now updated when apps are installed, updated or uninstalled, instead of being rebuilt every time you return to the home screen ([#229], [#449])

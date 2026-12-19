@@ -24,4 +24,9 @@
     <string name="icon_pack">Ikonpakke</string>
     <string name="system_icons">Systemets ikoner</string>
     <string name="no_icon_packs">Der er ingen ikonpakker installeret. Fossify Launcher kan bruge ikonpakker lavet til ADW eller Nova Launcher.</string>
+    <string name="change_icon">Skift ikon</string>
+    <string name="default_icon">Standardikon</string>
+    <string name="search_icons">Søg i ikoner</string>
+    <string name="no_icons_found">Ingen ikoner fundet</string>
+    <string name="icon_pack_named">Ikonpakke: %s</string>
 </resources>

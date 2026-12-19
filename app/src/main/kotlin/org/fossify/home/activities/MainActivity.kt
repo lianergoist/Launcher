@@ -61,6 +61,7 @@ import org.fossify.home.R
 import org.fossify.home.databinding.ActivityMainBinding
 import org.fossify.home.databinding.AllAppsFragmentBinding
 import org.fossify.home.databinding.WidgetsFragmentBinding
+import org.fossify.home.dialogs.ChangeIconDialog
 import org.fossify.home.dialogs.RenameItemDialog
 import org.fossify.home.extensions.config
 import org.fossify.home.extensions.getDrawableForPackageName
@@ -85,6 +86,7 @@ import org.fossify.home.helpers.ITEM_TYPE_WIDGET
 import org.fossify.home.helpers.AppChangeMonitor
 import org.fossify.home.helpers.AppSync
 import org.fossify.home.helpers.IconCache
+import org.fossify.home.helpers.AppIconCache
 import org.fossify.home.helpers.IconPacks
 import org.fossify.home.helpers.homeRepository
 import org.fossify.home.helpers.REQUEST_ALLOW_BINDING_WIDGET
@@ -1013,6 +1015,14 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
 
         override fun rename(gridItem: HomeScreenGridItem) {
             renameItem(gridItem)
+        }
+
+        override fun changeIcon(gridItem: HomeScreenGridItem) {
+            ChangeIconDialog(this@MainActivity, gridItem) {
+                AppIconCache.evict(gridItem.packageName)
+                IconPacks.iconsChanged = true
+                applyIconPackChange()
+            }
         }
 
         override fun resize(gridItem: HomeScreenGridItem) {

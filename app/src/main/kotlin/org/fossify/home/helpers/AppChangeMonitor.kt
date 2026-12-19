@@ -52,7 +52,8 @@ object AppChangeMonitor {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
             if (!isCurrentUser(user)) return
             AppIconCache.evict(packageName)
-            if (iconPackTouched(user, setOf(packageName)) && !appContext.isAppInstalled(packageName)) {
+            val wasChosenPack = packageName == appContext.config.iconPack
+            if (iconPackTouched(user, setOf(packageName)) && wasChosenPack && !appContext.isAppInstalled(packageName)) {
                 // the pack is gone: back to the system's icons
                 appContext.config.iconPack = ""
             }
@@ -94,10 +95,14 @@ object AppChangeMonitor {
         listener?.onPackagesChanged(packageNames) ?: run { fullRefreshNeeded = true }
     }
 
-    /** True if the chosen icon pack is among [packageNames], whose icons are then read again. */
+    /**
+     * True if the chosen icon pack, or a pack that icons were chosen from for single apps, is
+     * among [packageNames]: their icons are then read again.
+     */
     private fun iconPackTouched(user: UserHandle, packageNames: Set<String>): Boolean {
-        val iconPack = appContext.config.iconPack
-        if (iconPack.isEmpty() || iconPack !in packageNames || user != Process.myUserHandle()) return false
+        if (user != Process.myUserHandle()) return false
+        val packs = CustomIcons.packsInUse(appContext) + appContext.config.iconPack
+        if (packs.none { it.isNotEmpty() && it in packageNames }) return false
         IconPacks.packChanged()
         return true
     }
