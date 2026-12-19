@@ -61,6 +61,7 @@ import org.fossify.commons.helpers.DARK_GREY
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.isOreoMr1Plus
 import org.fossify.commons.helpers.isQPlus
+import org.fossify.commons.helpers.isVanillaIceCreamPlus
 import org.fossify.home.BuildConfig
 import org.fossify.home.R
 import org.fossify.home.databinding.ActivityMainBinding
@@ -653,7 +654,7 @@ class MainActivity : SimpleActivity(), FlingListener {
             start()
         }
 
-        window.navigationBarColor = resources.getColor(R.color.semitransparent_navigation)
+        setDrawerNavigationBarColor(resources.getColor(R.color.semitransparent_navigation))
         binding.homeScreenGrid.root.fragmentExpanded()
         binding.homeScreenGrid.root.hideResizeLines()
 
@@ -685,7 +686,7 @@ class MainActivity : SimpleActivity(), FlingListener {
             start()
         }
 
-        window.navigationBarColor = Color.TRANSPARENT
+        setDrawerNavigationBarColor(Color.TRANSPARENT)
         binding.homeScreenGrid.root.fragmentCollapsed()
         updateStatusBarIcons()
         if (fragment is WidgetsFragmentBinding) {
@@ -1344,6 +1345,18 @@ class MainActivity : SimpleActivity(), FlingListener {
         Intent(Intent.ACTION_CREATE_SHORTCUT).apply {
             component = componentName
             startActivityForResult(this, REQUEST_CREATE_SHORTCUT)
+        }
+    }
+
+    /**
+     * The tint behind the navigation bar while a drawer is open. From Android 15 on the app is
+     * drawn edge to edge and the color is no longer shown, but setting it still makes the system
+     * drop the light navigation bar appearance a moment later, so the buttons or gesture handle
+     * turned white on the light drawer, e.g. on a tablet's taskbar.
+     */
+    private fun setDrawerNavigationBarColor(color: Int) {
+        if (!isVanillaIceCreamPlus()) {
+            window.navigationBarColor = color
         }
     }
 
