@@ -63,13 +63,15 @@ class LaunchersAdapter(
         holder.bindView(getItem(position))
     }
 
+    override fun submitList(list: MutableList<AppLauncher>?) = submitList(list, null)
+
     @SuppressLint("NotifyDataSetChanged")
-    override fun submitList(list: MutableList<AppLauncher>?) {
+    override fun submitList(list: List<AppLauncher>?, commitCallback: Runnable?) {
         if (calculateIconWidth()) {
             // e.g. after a rotation the shown icons are sized anew, not only the recycled ones
             notifyDataSetChanged()
         }
-        super.submitList(list)
+        super.submitList(list, commitCallback)
     }
 
     /** Returns whether the icon size changed. */
