@@ -12,13 +12,14 @@ import com.qtalk.recyclerviewfastscroller.RecyclerViewFastScroller
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.getColoredDrawableWithColor
 import org.fossify.commons.extensions.getProperTextColor
-import org.fossify.commons.extensions.realScreenSize
 import org.fossify.home.R
 import org.fossify.home.activities.SimpleActivity
 import org.fossify.home.databinding.ItemLauncherLabelBinding
 import org.fossify.home.extensions.animateScale
 import org.fossify.home.extensions.config
 import org.fossify.home.extensions.drawerIconLoadSize
+import org.fossify.home.extensions.isLandscape
+import org.fossify.home.extensions.portraitDrawerColumnWidth
 import org.fossify.home.helpers.AppIconCache
 import org.fossify.home.interfaces.AllAppsListener
 import org.fossify.home.models.AppLauncher
@@ -32,6 +33,8 @@ class LaunchersAdapter(
 
     private var textColor = activity.getProperTextColor()
     private var iconPadding = 0
+    private var columnWidth = 0
+    private var keepPortraitIconSize = false
     private val iconSize = activity.drawerIconLoadSize
 
     init {
@@ -60,15 +63,24 @@ class LaunchersAdapter(
         holder.bindView(getItem(position))
     }
 
+    @SuppressLint("NotifyDataSetChanged")
     override fun submitList(list: MutableList<AppLauncher>?) {
-        calculateIconWidth()
+        if (calculateIconWidth()) {
+            // e.g. after a rotation the shown icons are sized anew, not only the recycled ones
+            notifyDataSetChanged()
+        }
         super.submitList(list)
     }
 
-    private fun calculateIconWidth() {
-        val currentColumnCount = activity.config.drawerColumnCount
-        val iconWidth = activity.realScreenSize.x / currentColumnCount
-        iconPadding = (iconWidth * 0.1f).toInt()
+    /** Returns whether the icon size changed. */
+    private fun calculateIconWidth(): Boolean {
+        val newColumnWidth = activity.portraitDrawerColumnWidth
+        val newKeepPortraitIconSize = activity.isLandscape
+        val changed = newColumnWidth != columnWidth || newKeepPortraitIconSize != keepPortraitIconSize
+        columnWidth = newColumnWidth
+        keepPortraitIconSize = newKeepPortraitIconSize
+        iconPadding = (columnWidth * 0.1f).toInt()
+        return changed
     }
 
     @SuppressLint("NotifyDataSetChanged")
@@ -88,6 +100,13 @@ class LaunchersAdapter(
                 binding.launcherLabel.setTextColor(textColor)
                 binding.launcherLabel.beVisibleIf(activity.config.showDrawerAppLabels)
                 binding.launcherIcon.setPadding(iconPadding, iconPadding, iconPadding, 0)
+                // in landscape the icon is as wide as in portrait and centred in the wider column,
+                // while the label may still use the whole column
+                binding.launcherIcon.layoutParams.width = if (keepPortraitIconSize) {
+                    columnWidth - paddingStart - paddingEnd
+                } else {
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                }
 
                 val identifier = launcher.getLauncherIdentifier()
                 binding.launcherIcon.tag = identifier

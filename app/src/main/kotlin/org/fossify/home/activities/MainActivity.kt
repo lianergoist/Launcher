@@ -72,6 +72,7 @@ import org.fossify.home.extensions.handleGridItemPopupMenu
 import org.fossify.home.extensions.hiddenIconsDB
 import org.fossify.home.extensions.homeScreenGridItemsDB
 import org.fossify.home.extensions.isDefaultLauncher
+import org.fossify.home.extensions.portraitDrawerColumnWidth
 import org.fossify.home.extensions.launchApp
 import org.fossify.home.extensions.launchAppInfo
 import org.fossify.home.extensions.launchersDB
@@ -885,7 +886,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
         binding.homeScreenGrid.root.hideResizeLines()
         mLongPressedIcon = gridItem
         val anchorY = if (isOnAllAppsFragment || gridItem.type == ITEM_TYPE_WIDGET) {
-            val iconSize = realScreenSize.x / config.drawerColumnCount
+            val iconSize = portraitDrawerColumnWidth
             y - iconSize / 2f
         } else {
             val clickableRect = binding.homeScreenGrid.root.getClickableRect(gridItem)
