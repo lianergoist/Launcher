@@ -17,6 +17,7 @@ import org.fossify.commons.views.MyGridLayoutManager
 import org.fossify.home.activities.MainActivity
 import org.fossify.home.adapters.LaunchersAdapter
 import org.fossify.home.databinding.AllAppsFragmentBinding
+import org.fossify.home.extensions.clipAboveBottomBarWithButtons
 import org.fossify.home.extensions.config
 import org.fossify.home.extensions.launchApp
 import org.fossify.home.extensions.setupDrawerBackground
@@ -40,6 +41,8 @@ class AllAppsFragment(
     override fun setupFragment(activity: MainActivity) {
         this.activity = activity
         this.binding = AllAppsFragmentBinding.bind(this)
+
+        binding.allAppsGrid.clipAboveBottomBarWithButtons()
 
         binding.allAppsGrid.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
