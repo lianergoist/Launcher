@@ -71,19 +71,15 @@ import org.fossify.home.helpers.FolderChild
 import org.fossify.home.helpers.FolderRules
 import org.fossify.home.helpers.FolderTidy
 import org.fossify.home.helpers.Footprint
-import org.fossify.home.helpers.OWN_USER
 import org.fossify.home.helpers.GridLayout
 import org.fossify.home.helpers.ITEM_TYPE_ICON
 import org.fossify.home.helpers.ITEM_TYPE_SHORTCUT
 import org.fossify.home.helpers.ITEM_TYPE_WIDGET
 import org.fossify.home.helpers.WidgetProviders
 import org.fossify.home.helpers.ORIENTATION_BOTH
-import org.fossify.home.helpers.WidgetPlacement
-import org.fossify.home.helpers.WidgetToPlace
-import org.fossify.home.helpers.ownCells
-import org.fossify.home.helpers.placeIn
-import org.fossify.home.helpers.portraitCells
-import org.fossify.home.helpers.sourceCells
+import org.fossify.home.helpers.HomeLayout
+import org.fossify.home.helpers.PageCells
+import org.fossify.home.helpers.placeOnlyIn
 import org.fossify.home.helpers.orientationBit
 import org.fossify.home.models.HomeScreenGridItem
 import java.util.concurrent.Executors
@@ -397,27 +393,15 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     }
 
     /**
-     * The items as this orientation shows them: every widget gets its cells for this orientation
-     * and the grid shown now, see [WidgetPlacement], and a widget removed from it is left out.
+     * The items as this orientation shows them: every item outside folders gets its cells for this
+     * orientation and the grid shown now, see [HomeLayout], and a widget removed from it is left out.
      */
     private fun forThisOrientation(items: List<HomeScreenGridItem>): List<HomeScreenGridItem> {
-        val landscape = context.isLandscape
-        val shown = orientationBit(landscape)
-        val widgets = items.filter { it.type == ITEM_TYPE_WIDGET && it.id != null && it.removedFrom and shown == 0 }
-        val taken = items
-            .filter { it.type != ITEM_TYPE_WIDGET && it.parentId == null && !it.docked }
-            .map { it.portraitCells() }
-        val placed = WidgetPlacement.place(
-            widgets = widgets.map { WidgetToPlace(it.id!!, it.ownCells(landscape), it.sourceCells(landscape)) },
-            taken = taken,
-            columns = columnCount,
-            rows = rowCount - 1,
-        )
-
+        val shown = HomeLayout.arrange(items, context.isLandscape, columnCount, rowCount)
         return items.mapNotNull { item ->
-            val cells = placed[item.id]
+            val cells = shown[item.id]
             when {
-                item.type != ITEM_TYPE_WIDGET -> item
+                item.parentId != null -> item
                 cells == null -> null
                 else -> item.copy(
                     left = cells.left,
@@ -425,9 +409,17 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                     right = cells.right,
                     bottom = cells.bottom,
                     page = cells.page,
+                    docked = cells.docked,
                 )
             }
         }
+    }
+
+    /** Where the stored items are shown in the orientation that is not shown now, by item ID. */
+    private fun cellsInOtherOrientation(): Map<Long, PageCells> {
+        val other = !context.isLandscape
+        val grid = context.config.homeGrid(other)
+        return HomeLayout.arrange(loadedItems.orEmpty(), other, grid.columns, grid.rows)
     }
 
     /** Places the loaded items again, after the orientation or the grid changed. */
@@ -437,13 +429,13 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         showWaitingItems()
     }
 
-    // a page may still hold widgets that are placed on it in the other orientation
-    private fun isPageUsedInOtherOrientation(page: Int): Boolean {
-        val other = !context.isLandscape
-        return loadedItems.orEmpty().any {
-            it.type == ITEM_TYPE_WIDGET && it.removedFrom and orientationBit(other) == 0 &&
-                it.ownCells(other)?.page == page
-        }
+    // a page may still hold items in the other orientation; goneId was just removed from both
+    private fun isPageUsedInOtherOrientation(page: Int, goneId: Long?) =
+        cellsInOtherOrientation().any { (id, cells) -> id != goneId && !cells.docked && cells.page == page }
+
+    /** Stores where the app, shortcut or folder [item] is now as its place in the orientation shown. */
+    private fun storeIconPosition(item: HomeScreenGridItem) {
+        context.homeRepository.moveItem(item, context.isLandscape, otherCells = cellsInOtherOrientation()[item.id])
     }
 
     /** Stores the cells the widget [item] has now as its own in the orientation shown. */
@@ -572,6 +564,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     private fun removeItemFromHomeScreen(item: HomeScreenGridItem, everywhere: Boolean = false) {
         val id = item.id
         val parentId = item.parentId
+        val page = pageOf(item)
         val shown = orientationBit(context.isLandscape)
         val keptInOtherOrientation = item.type == ITEM_TYPE_WIDGET && !everywhere &&
             (item.removedFrom or shown) != ORIENTATION_BOTH
@@ -598,11 +591,9 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             }
         }
 
-        if (
-            item.page != 0 && gridItems
-                .none { it.page == item.page && it.id != id && it.parentId == null }
-        ) {
-            deletePage(item.page)
+        val isPageEmpty = gridItems.none { it.page == page && it.id != id && it.parentId == null }
+        if (page != 0 && isPageEmpty) {
+            deletePage(page, goneId = id.takeIf { !keptInOtherOrientation })
         }
     }
 
@@ -824,7 +815,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 page = pager.getCurrentPage()
                 docked = drop.row == rowCount - 1
 
-                context.homeRepository.updatePosition(this)
+                storeIconPosition(this)
 
                 if (page != oldPage && oldPage != 0) {
                     if (gridItems.none { it.page == oldPage && it.parentId == null }) {
@@ -875,25 +866,32 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
     /** Puts the dragged app and the app it was dropped onto into a new folder. */
     private fun makeFolder(drop: Drop.Onto, draggedHomeGridItem: HomeScreenGridItem?) {
         val target = gridItems.firstOrNull { it.id == drop.targetId } ?: return drag.finish()
-        // without the app's package name: an item with it is deleted when that app is uninstalled
-        val parentItem = target.copy(
-            type = ITEM_TYPE_FOLDER,
-            id = null,
-            title = resources.getString(org.fossify.commons.R.string.folder),
-            packageName = "",
-            activityName = "",
-            drawable = null,
-            userSerial = OWN_USER,
-        )
-        context.homeRepository.insert(parentItem) { folder ->
-            val newId = folder.id!!
+        val targetId = target.id!!
+        val title = resources.getString(org.fossify.commons.R.string.folder)
+        context.homeRepository.call({ makeFolder(targetId, title) }) { stored ->
+            val newId = stored?.id
+            if (stored == null || newId == null) {
+                drag.finish()
+                return@call
+            }
+
+            // shown where the target is shown in this orientation
+            gridItems.add(
+                stored.copy(
+                    left = target.left,
+                    top = target.top,
+                    right = target.right,
+                    bottom = target.bottom,
+                    page = target.page,
+                    docked = target.docked,
+                )
+            )
             target.apply {
                 parentId = newId
                 left = 0
                 right = 0
-                context.homeRepository.updatePosition(this)
+                docked = false
             }
-            gridItems.add(folder)
             addAppIconOrShortcut(draggedHomeGridItem, drop.column, drop.row, newId)
         }
     }
@@ -924,7 +922,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             draggedHomeGridItem.apply {
                 val itemId = id!!
                 val oldParentId = parentId
-                val oldPage = page
+                val oldPage = pageOf(this)
                 val order = newParentId?.let { folderOrderWith(it, itemId, place) }
                 left = column
                 top = row
@@ -934,7 +932,11 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 docked = newParentId == null && row == rowCount - 1
                 parentId = newParentId
 
-                context.homeRepository.updatePosition(this, parentId = newParentId)
+                if (newParentId != null) {
+                    context.homeRepository.write { putInFolder(itemId, newParentId, place = column) }
+                } else {
+                    storeIconPosition(this)
+                }
                 if (newParentId != null && order != null) {
                     applyFolderOrder(newParentId, order)
                 }
@@ -944,7 +946,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
 
                 if (page != oldPage && oldPage != 0) {
                     if (gridItems.none { it.page == oldPage && it.parentId == null }) {
-                        deletePage(oldPage)
+                        deletePage(oldPage, goneId = itemId.takeIf { newParentId != null })
                     }
                 }
             }
@@ -972,6 +974,9 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
                 activityInfo = draggedItem!!.activityInfo,
                 userSerial = draggedItem!!.userSerial
             )
+            if (newParentId == null) {
+                newHomeScreenGridItem.placeOnlyIn(context.isLandscape)
+            }
 
             fun putInFolderOrder(newItem: HomeScreenGridItem) {
                 val newId = newItem.id ?: return
@@ -1088,8 +1093,7 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
             // store the new widget at creating it, else just move the existing one
             if (widgetItem.id == null) {
                 // placed in this orientation; the other one starts from the same cells
-                widgetItem.placedIn = 0
-                widgetItem.placeIn(context.isLandscape, widgetItem.portraitCells())
+                widgetItem.placeOnlyIn(context.isLandscape)
                 context.homeRepository.insert(widgetItem) { bindWidget(it) }
             } else {
                 storeWidgetPosition(widgetItem)
@@ -1781,8 +1785,12 @@ class HomeScreenGrid(context: Context, attrs: AttributeSet, defStyle: Int) :
         }
     }
 
-    private fun deletePage(page: Int) {
-        if (isPageUsedInOtherOrientation(page)) {
+    /** The page [item] is shown on; for an item in a folder, that of its folder. */
+    private fun pageOf(item: HomeScreenGridItem) =
+        (gridItems.firstOrNull { item.parentId != null && it.id == item.parentId } ?: item).page
+
+    private fun deletePage(page: Int, goneId: Long? = null) {
+        if (isPageUsedInOtherOrientation(page, goneId)) {
             return
         }
 

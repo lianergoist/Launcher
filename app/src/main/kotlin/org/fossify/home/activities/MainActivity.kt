@@ -99,7 +99,9 @@ import org.fossify.home.helpers.AppSync
 import org.fossify.home.helpers.IconCache
 import org.fossify.home.helpers.AppIconCache
 import org.fossify.home.helpers.IconPacks
+import org.fossify.home.helpers.HomeLayout
 import org.fossify.home.helpers.homeRepository
+import org.fossify.home.helpers.placeOnlyIn
 import org.fossify.home.helpers.REQUEST_ALLOW_BINDING_WIDGET
 import org.fossify.home.helpers.REQUEST_CONFIGURE_WIDGET
 import org.fossify.home.helpers.REQUEST_CREATE_SHORTCUT
@@ -609,7 +611,8 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                     shortcutInfo,
                     resources.displayMetrics.densityDpi
                 )
-                val target = findFirstEmptyCell()
+                val landscape = isLandscape
+                val target = findFirstEmptyCell(landscape)
                 val page = target.page
                 val gridItem = HomeScreenGridItem(
                     id = null,
@@ -631,7 +634,7 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
                     drawable = icon,
                     // a shortcut of a work app is started in the work profile
                     userSerial = Profiles.serialOf(this, shortcutInfo.userHandle)
-                )
+                ).apply { placeOnlyIn(landscape) }
 
                 runOnUiThread {
                     binding.homeScreenGrid.root.skipToPage(page)
@@ -649,17 +652,18 @@ class MainActivity : SimpleActivity(), FlingListener, AppChangeMonitor.Listener 
     }
 
     /** Where a shortcut pinned by another app goes: the first empty cell, else a new page. */
-    private fun findFirstEmptyCell(): PageCell {
-        val items = homeScreenGridItemsDB.getAllItems().filter { it.parentId == null }.map {
+    private fun findFirstEmptyCell(landscape: Boolean): PageCell {
+        val grid = config.homeGrid(landscape)
+        val shown = HomeLayout.arrange(homeScreenGridItemsDB.getAllItems(), landscape, grid.columns, grid.rows)
+        val items = shown.map { (id, cells) ->
             Footprint(
-                id = it.id,
-                cells = CellRect(it.left, it.top, it.right, it.bottom),
+                id = id,
+                cells = CellRect(cells.left, cells.top, cells.right, cells.bottom),
                 kind = Footprint.Kind.ICON,
-                docked = it.docked,
-                page = it.page
+                docked = cells.docked,
+                page = cells.page
             )
         }
-        val grid = homeGrid
         return DropPlanner.firstEmptyCell(items, grid.columns, grid.rows)
     }
 
