@@ -6,8 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- The rows and columns of the home screen can be set separately for portrait and landscape. Landscape starts with the counts of portrait, and items that do not fit in landscape are kept and show again in portrait
+- The rows and columns of the home screen can be set separately for portrait and landscape. Landscape starts with the counts of portrait, and apps and folders that do not fit are shown in the nearest free place instead
 - Widgets have a place and size of their own in portrait and in landscape. A widget added in one orientation is shown in the other as well, made smaller or moved to a free place where it does not fit, until it is moved there; removing it from one orientation keeps it in the other. A widget that no longer fits after the rows or columns are lowered is shown smaller instead of hidden
+- Apps, shortcuts and folders have a place of their own in portrait and in landscape too, on the home screen and in the dock: moving one in one orientation no longer moves it in the other. What is in a folder is the same in both
 - An "Allow rotation" setting, off by default, lets the home screen follow the system's auto-rotate. Large screens with Android 16 may rotate the home screen anyway, so there the landscape counts are always shown, and once the home screen has turned although rotation was not allowed, the setting is no longer offered
 
 ### Changed
