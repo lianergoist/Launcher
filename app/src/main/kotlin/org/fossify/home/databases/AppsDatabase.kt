@@ -28,7 +28,7 @@ abstract class AppsDatabase : RoomDatabase() {
 
     companion object {
         /** The current schema version. Raising it needs a migration in [AppsDatabaseMigrations]. */
-        const val VERSION = 7
+        const val VERSION = 8
 
         /** The oldest version the migrations start from. */
         const val BASE_VERSION = 5
