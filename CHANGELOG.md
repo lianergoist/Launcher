@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Home screen icons are only deleted when an app is uninstalled. Apps that are disabled or on an unmounted SD card keep their place and are shown greyed out until they are available again ([#69])
 
 ### Fixed
+- Fixed the home screen being stuck in a portrait column on a landscape screen, with no "Allow rotation" setting to change it, after a system update that no longer rotates it by itself
 - Fixed search and scrolling becoming slow after long use ([#431])
 - Fixed widgets losing configuration after changing grid size ([#197])
 - Fixed duplicated widget rendering on the home screen ([#320])
